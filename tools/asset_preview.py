@@ -1,14 +1,38 @@
 from pathlib import Path
 import json, hashlib
+from functools import lru_cache
 import cv2
 import numpy as np
 from PIL import Image,ImageDraw
+
+
+def file_key(path):
+    path = Path(path).resolve()
+    stat = path.stat()
+    return str(path), stat.st_mtime_ns, stat.st_size
+
+
+@lru_cache(maxsize=8)
+def load_mesh(path, modified, size):
+    data = json.loads(Path(path).read_text())
+    points = np.asarray([face[0] for face in data], dtype=float)
+    uv = np.asarray([face[1] for face in data], dtype=np.float32)
+    normals = np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0])
+    return points, uv, normals
+
+
+@lru_cache(maxsize=8)
+def load_texture(path, modified, size):
+    with Image.open(path) as image:
+        return np.asarray(image.convert('RGB'))
+
+
 def render(root, out, name, az, el, center, scale, width=340, height=490, legacy_order=False, night=False):
-    data=json.loads((root/'Preview'/f'{name}.json').read_text())
-    tex=np.array(Image.open(out/f'{name}_BaseColor.png'))
+    vertices, texture_uv, normals = load_mesh(*file_key(root/'Preview'/f'{name}.json'))
+    tex=load_texture(*file_key(out/f'{name}_BaseColor.png'))
     if night:
         estimate=root/'Preview'/f'{name}_NightEstimate.png'
-        glow=np.asarray(Image.open(estimate if estimate.exists() else out/f'{name}_Emissive.png')).astype(float)
+        glow=load_texture(*file_key(estimate if estimate.exists() else out/f'{name}_Emissive.png')).astype(float)
         tex=np.clip(tex*.16+glow,0,255).astype(np.uint8)
     a,e=np.radians([az,el])
     right=np.array([np.cos(a),np.sin(a),0])
@@ -16,20 +40,23 @@ def render(root, out, name, az, el, center, scale, width=340, height=490, legacy
     up=np.cross(forward,right)
     frame=np.full((height,width,3),([18,24,34] if night else [231,235,236]),np.uint8)
     depth=np.full((height,width),-np.inf)
+    points = vertices - center
+    projected = np.stack((width/2 + points@right*scale, height/2 - points@up*scale), axis=-1).astype(np.float32)
+    visible = (normals@forward > 0) & (np.linalg.norm(normals, axis=1) > 1e-12)
+    visible &= (projected[:, :, 0].max(axis=1) >= 0) & (projected[:, :, 0].min(axis=1) < width)
+    visible &= (projected[:, :, 1].max(axis=1) >= 0) & (projected[:, :, 1].min(axis=1) < height)
+    indices = np.flatnonzero(visible)
     if legacy_order:
-        data=sorted(data,key=lambda f:np.mean(f[0],axis=0)@forward)
-    for xyz,uv in data:
-        p=np.asarray(xyz)-center
-        norm=np.cross(p[1]-p[0],p[2]-p[0])
-        if norm@forward<=0:continue
-        dst=np.float32(np.column_stack([width/2+p@right*scale,height/2-p@up*scale]))
+        indices = indices[np.argsort(vertices[indices].mean(axis=1)@forward, kind='stable')]
+    for index in indices:
+        p, norm, dst = points[index], normals[index], projected[index]
         x,y,w,h=cv2.boundingRect(dst)
         X=min(width,x+w);Y=min(height,y+h)
         x=max(x,0);y=max(y,0);w=X-x;h=Y-y
         if w<1 or h<1:continue
-        src=np.float32(uv)
+        src=texture_uv[index].copy()
         src[:,1]=1-src[:,1]
-        src*=tex.shape[0]-1
+        src*=np.array([tex.shape[1]-1, tex.shape[0]-1], dtype=np.float32)
         local=dst-[x,y]
         affine=cv2.getAffineTransform(src,np.float32(local))
         patch=cv2.warpAffine(tex,affine,(w,h),borderMode=cv2.BORDER_REPLICATE)
@@ -68,7 +95,10 @@ def preview(root, asset, sheet_name, center, scale, detail_views=(), legacy_orde
 
 def validate_outputs(root,out):
     hashes={}
-    for path in sorted(out.iterdir()):
+    files = sorted(path for path in out.iterdir() if path.is_file())
+    if not files:
+        raise ValueError(f'Empty asset folder: {out}')
+    for path in files:
         if path.suffix=='.png':
             with Image.open(path) as im:
                 im.load()
