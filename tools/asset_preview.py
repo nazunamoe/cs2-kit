@@ -93,18 +93,33 @@ def preview(root, asset, sheet_name, center, scale, detail_views=(), legacy_orde
     validate_outputs(root,out)
 
 
-def validate_outputs(root,out):
+def validate_outputs(root,out,record=True):
     hashes={}
     files = sorted(path for path in out.iterdir() if path.is_file())
     if not files:
         raise ValueError(f'Empty asset folder: {out}')
+    asset = out.name
+    expected = {f'{asset}{level}{ending}' for level in ('', '_LOD1', '_LOD2')
+                for ending in ('.fbx', '_BaseColor.png', '_ControlMask.png', '_MaskMap.png', '_Normal.png', '_Emissive.png')}
+    missing = expected - {path.name for path in files}
+    if missing:
+        raise ValueError('Missing exported files: ' + ', '.join(sorted(missing)))
+    glazing = {f'{asset}{level}_Win.fbx' for level in ('', '_LOD1', '_LOD2')}
+    if glazing & {path.name for path in files} and not glazing <= {path.name for path in files}:
+        raise ValueError('Incomplete window LOD exports')
     for path in files:
         if path.suffix=='.png':
             with Image.open(path) as im:
                 im.load()
                 n=512 if '_LOD2' in path.name else 1024 if '_LOD1' in path.name else 2048
-                assert im.size==(n,n)
-                if 'MaskMap' in path.name:assert im.mode=='RGBA'
+                if im.size != (n,n):
+                    raise ValueError(f'Unexpected texture dimensions: {path.name} {im.size}')
+                if 'MaskMap' in path.name and im.mode != 'RGBA':
+                    raise ValueError(f'MaskMap must contain alpha: {path.name}')
         hashes[path.name]=hashlib.sha256(path.read_bytes()).hexdigest()
-    (root/'Documentation'/'sha256.json').write_text(json.dumps(hashes,indent=2))
+    manifest = root/'Documentation'/'sha256.json'
+    if record:
+        manifest.write_text(json.dumps(hashes,indent=2))
+    elif not manifest.exists() or json.loads(manifest.read_text()) != hashes:
+        raise ValueError('Exported files differ from Documentation/sha256.json')
 
