@@ -22,6 +22,7 @@ def main():
     parser.add_argument("project", type=Path, help="version folder containing Source")
     parser.add_argument("--view", choices=("none", "front", "windows", "entrance", "roof", "night", "full"), default="none")
     parser.add_argument("--preview-only", action="store_true", help="use the last exported meshes and textures")
+    parser.add_argument("--validate", action="store_true", help="check existing exports and modelling regressions")
     parser.add_argument("--symbol", metavar="NAME", help="show only this function from Source/build.py and exit")
     args = parser.parse_args()
     root = args.project.resolve()
@@ -36,6 +37,14 @@ def main():
                 print(ast.get_source_segment(code, node))
                 return
         parser.error(f"Unknown build function {args.symbol}")
+    if args.validate:
+        from asset_config import output_folder
+        from asset_preview import validate_outputs
+        from asset_validate import validate_project
+        validate_outputs(root, output_folder(root))
+        results = validate_project(root)
+        print("OK", len(results), "checks")
+        return
     if not args.preview_only:
         with tempfile.TemporaryDirectory() as work:
             run_stage("build", [sys.executable, build], work)
@@ -61,6 +70,8 @@ def main():
     }
     if not args.preview_only:
         validate_outputs(root, out)
+        from asset_validate import validate_project
+        validate_project(root)
     if args.view == "none":
         print("OK", out)
         return

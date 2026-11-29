@@ -1,4 +1,7 @@
 import bpy, json
+import os
+import tempfile
+from pathlib import Path
 from math import isfinite
 from io_scene_fbx import parse_fbx
 
@@ -71,7 +74,18 @@ def export(root, asset, height_m, emission=False):
                     view.region_3d.view_distance=110
                     view.region_3d.view_location=(0,0,35)
                     view.shading.color_type='TEXTURE'
-            bpy.ops.wm.save_as_mainfile(filepath=str(root/'Source'/f'{name}.blend'))
+            # Save alongside the target, then replace it only after Blender succeeds.
+            for image in bpy.data.images:
+                if image.source == 'FILE':
+                    image.filepath = bpy.path.relpath(image.filepath, start=str(root/'Source'))
+            handle, temporary = tempfile.mkstemp(suffix='.blend', dir=root/'Source')
+            os.close(handle)
+            Path(temporary).unlink()
+            try:
+                bpy.ops.wm.save_as_mainfile(filepath=temporary, relative_remap=False)
+                os.replace(temporary, root/'Source'/f'{name}.blend')
+            finally:
+                Path(temporary).unlink(missing_ok=True)
         path=out/f'{name}.fbx'
         bpy.ops.export_scene.fbx(filepath=str(path),global_scale=1,apply_unit_scale=False,
             bake_space_transform=True,axis_forward='-Z',axis_up='Y',use_triangles=True,
