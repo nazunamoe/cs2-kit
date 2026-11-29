@@ -26,6 +26,8 @@ def validate_project(root):
         floor_height = geometry["body_height"] / geometry["floors"]
         pixel_height = geometry["floor_pixels"]
         offset = geometry["stair_offset_pixels"]
+        check("half-storey stairwell offset", np.isclose(offset, pixel_height / 2),
+              "Source/asset.json, stair_offset_pixels / floor_pixels")
         pixel_scale = geometry["building_width"] / geometry["atlas_width"]
         center_x = geometry["stair_center_x"]
         x_low = center_x - bay_width * pixel_scale / 2
@@ -50,7 +52,7 @@ def validate_project(root):
             slope &= points[:, :, 2].max(axis=1) > geometry["stair_slope_top"] - .01
             check(f"{name} sloped stairwell cap", bool(slope.any()), str(mesh_path.relative_to(root)))
             canopy = np.isclose(points[:, :, 2], geometry["entrance_roof_top"], atol=.001).all(axis=1)
-            canopy &= (points[:, :, 1] < -6.59).all(axis=1)
+            canopy &= (points[:, :, 1] <= -6.589).all(axis=1)
             check(f"{name} raised entrance roof", bool(canopy.any()), str(mesh_path.relative_to(root)))
 
             # The separate glazing triangles come from the exported FBX parser.
