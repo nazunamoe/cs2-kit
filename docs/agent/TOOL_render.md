@@ -4,8 +4,8 @@
 > Do not edit by hand; change the tool's argparse text and regenerate.
 
 ```text
-usage: render.py [-h] -o OUT [--views VIEWS] [--size SIZE] [--zoom ZOOM]
-                 [--box BOX] [--photo PHOTO]
+usage: render.py [-h] -o OUT [--views VIEWS] [--cols COLS] [--size SIZE]
+                 [--zoom ZOOM] [--box BOX] [--photo PHOTO]
                  [--mode {color,normal,ctrl,emissive}] [--night] [--nolabel]
                  [--no-cache] [--transparent]
                  path
@@ -16,8 +16,12 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   -o, --out OUT
-  --views VIEWS
-  --size SIZE
+  --views VIEWS         comma list of view names or yaw<deg>[:pitch<deg>];
+                        default: 8 views around the building
+                        (front,iso2,left,iso3,back,iso4,right,iso)
+  --cols COLS           views per row, 0 = all in one row; default: 4 when
+                        --views is omitted, else 0
+  --size SIZE           size of one view, WIDTHxHEIGHT
   --zoom ZOOM
   --box BOX
   --photo PHOTO

@@ -3,7 +3,7 @@
 render.py — Blender 없이 미리보기 PNG (numpy 래스터라이저, 정사영). output/<asset>/ 의 OBJ + BaseColor 사용.
 
 사용:
-  python tools/render.py output/<asset> -o previews/a.png                       기본 4방향 (정면·우측 사선·후면·좌측 사선)
+  python tools/render.py output/<asset> -o previews/a.png                       기본 8방향, 4x2 (한 바퀴: 정면·사선·옆·사선·후면·사선·옆·사선)
   python tools/render.py output/<asset> -o p.png --views front,iso,top,lod1,lod2
   python tools/render.py output/<asset> -o p.png --views front --zoom 3,0.5,0.1  3배 확대, 가로 50%·높이 10% 지점 중심
   python tools/render.py output/<asset> -o p.png --views yaw30:pitch5 --box=-10,10,-5,3,0,8   일부만 (x0,x1,y0,y1,z0,z1 m)
@@ -11,8 +11,8 @@ render.py — Blender 없이 미리보기 PNG (numpy 래스터라이저, 정사�
   python tools/render.py output/<asset> -o p.png --views atlas                    아틀라스(BaseColor) 칸 이름 표시
 
 보기 이름: front back left right iso(=-35°) iso2(=35°) iso3 iso4 top lod1 lod2 atlas, 또는 yaw<도>[:pitch<도>]
-  yaw 0 = 정면(-Y 쪽에서 봄), 90 = 오른쪽(+X)에서, 180 = 후면
-옵션: --size 900x700, --mode color|normal|ctrl|emissive (텍스처 종류 확인), --night (발광만 밝게), --nolabel
+  yaw 0 = 정면(-Y 쪽에서 봄), 90 = 왼쪽(-X)에서, 180 = 후면, -90 = 오른쪽(+X)에서
+옵션: --size 900x700 (한 칸 크기), --cols N (한 줄의 칸 수. --views 를 안 주면 4, 주면 0 = 모두 한 줄), --mode color|normal|ctrl|emissive (텍스처 종류 확인), --night (발광만 밝게), --nolabel
 """
 import argparse
 import glob
@@ -39,6 +39,9 @@ WINC = np.array([0.33, 0.45, 0.56])
 GLS = np.array([0.55, 0.75, 0.78])
 PRESET = {"front": (0, 8), "back": (180, 8), "left": (90, 8), "right": (-90, 8), "iso": (-35, 22), "iso2": (35, 22),
           "iso3": (145, 22), "iso4": (-145, 22), "top": (0, 89.5), "lod1": (-35, 22), "lod2": (-35, 22)}
+# 기본 미리보기: 카메라가 한 바퀴 도는 순서 (윗줄 앞→왼쪽→뒤 사선, 아랫줄 뒤→오른쪽→앞 사선)
+PREVIEW_VIEWS = "front,iso2,left,iso3,back,iso4,right,iso"
+PREVIEW_COLS = 4
 
 
 def _u8(path, mode="RGBA"):
@@ -377,7 +380,7 @@ RENDER_CACHE_VERSION = 4
 def render_cache_key(args):
     """Hash render inputs; texture-only changes invalidate, identical rerenders hit."""
     h = hashlib.sha256()
-    for value in (str(RENDER_CACHE_VERSION), args.views, args.size, args.zoom or "", args.box or "", args.mode,
+    for value in (str(RENDER_CACHE_VERSION), args.views, str(args.cols), args.size, args.zoom or "", args.box or "", args.mode,
                   str(args.night), str(args.nolabel), str(args.transparent), os.path.abspath(args.path)):
         h.update(value.encode("utf-8"))
     path = os.path.abspath(args.path)
@@ -395,8 +398,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("path")
     ap.add_argument("-o", "--out", required=True)
-    ap.add_argument("--views", default="front,iso2,back,iso")
-    ap.add_argument("--size", default="900x700")
+    ap.add_argument("--views", help="comma list of view names or yaw<deg>[:pitch<deg>]; default: 8 views around the building (%s)" % PREVIEW_VIEWS)
+    ap.add_argument("--cols", type=int, help="views per row, 0 = all in one row; default: %d when --views is omitted, else 0" % PREVIEW_COLS)
+    ap.add_argument("--size", default="900x700", help="size of one view, WIDTHxHEIGHT")
     ap.add_argument("--zoom")
     ap.add_argument("--box")
     ap.add_argument("--photo")
@@ -406,6 +410,9 @@ def main():
     ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--transparent", action="store_true", help="RGBA PNG with a transparent background (building silhouette); the label is dropped")
     a = ap.parse_args()
+    if a.cols is None:
+        a.cols = 0 if a.views else PREVIEW_COLS
+    a.views = a.views or PREVIEW_VIEWS
     cache_dir = os.path.join(proj.ROOT, "previews", "_render_cache")
     cache_file = None
     if not a.no_cache:
@@ -465,11 +472,17 @@ def main():
         ph = Image.open(a.photo).convert("RGBA" if a.transparent else "RGB")
         ph = ph.resize((int(ph.size[0] * size[1] / ph.size[1]), size[1]), Image.LANCZOS)
         ims.insert(0, ph)
-    Wt = sum(im.size[0] for im in ims); Ht = max(im.size[1] for im in ims)
+    per_row = a.cols if a.cols > 0 else len(ims)
+    rows = [ims[i:i + per_row] for i in range(0, len(ims), per_row)]
+    Wt = max(sum(im.size[0] for im in r) for r in rows)
+    Ht = sum(max(im.size[1] for im in r) for r in rows)
     sheet = Image.new("RGBA", (Wt, Ht), (0, 0, 0, 0)) if a.transparent else Image.new("RGB", (Wt, Ht), "white")
-    x = 0
-    for im in ims:
-        sheet.paste(im, (x, 0)); x += im.size[0]          # RGBA onto RGBA replaces the pixels, so the alpha stays
+    y = 0
+    for r in rows:
+        x = 0
+        for im in r:
+            sheet.paste(im, (x, y)); x += im.size[0]      # RGBA onto RGBA replaces the pixels, so the alpha stays
+        y += max(im.size[1] for im in r)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     sheet.save(a.out)
     if cache_file:

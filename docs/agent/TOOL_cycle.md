@@ -4,8 +4,8 @@
 > Do not edit by hand; change the tool's argparse text and regenerate.
 
 ```text
-usage: cycle.py [-h] [--out OUT] [--views VIEWS] [--size SIZE] [--list LIST]
-                [--no-render] [--tiles] [--full] [--json [PATH]]
+usage: cycle.py [-h] [--out OUT] [--views VIEWS] [--cols COLS] [--size SIZE]
+                [--list LIST] [--no-render] [--tiles] [--full] [--json [PATH]]
                 [--label LABEL] [--mode {quick,visual,final}] [--strict]
                 [--backface-check]
                 generator
@@ -16,8 +16,11 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --out OUT
-  --views VIEWS
-  --size SIZE
+  --views VIEWS         preview views, passed to render.py (default: its 8
+                        views around the building)
+  --cols COLS           preview views per row, passed to render.py (default: 4
+                        with the default views)
+  --size SIZE           size of one preview view
   --list LIST
   --no-render
   --tiles               also run tools/tile_compare.py (tile-by-tile detail

@@ -68,7 +68,8 @@ Tags are suggestions tied to actual warnings/errors, not reasons to alter measur
 ## Render and photo comparison
 
 ```bash
-python tools/render.py output/A -o previews/a.png --views front,iso,top,lod1,lod2
+python tools/render.py output/A -o previews/v.png                    # default preview: 8 views around the building, 4x2 (cycle uses this)
+python tools/render.py output/A -o previews/a.png --views front,iso,top,lod1,lod2   # explicit views: one row unless --cols N
 python tools/render.py output/A -o previews/z.png --views front --zoom 3,0.5,0.1
 python tools/render.py output/A -o previews/b.png --views yaw30:pitch5 --box=-10,10,-5,3,0,8
 python tools/render.py output/A -o previews/n.png --views front --night
