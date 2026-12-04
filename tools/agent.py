@@ -6,6 +6,8 @@ import datetime
 import hashlib
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 
@@ -64,6 +66,51 @@ def digest(path):
 def run(cmd, env=None):
     r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
     return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+
+@contextlib.contextmanager
+def refs_for_env(env_over):
+    """When a run's env value names a per-asset refs file (refs/photo_refs_<value>.json, e.g. ASSET=D108 ->
+    refs/photo_refs_D108.json), use it as photo_refs.json for that run only. The original file is restored byte for byte
+    (or removed if there was none), also on errors."""
+    dst = os.path.join(ROOT, "photo_refs.json")
+    src = next((c for c in (os.path.join(ROOT, "refs", f"photo_refs_{v}.json") for v in (env_over or {}).values())
+                if os.path.isfile(c)), None)
+    original = None
+    if src and os.path.isfile(dst):
+        with open(dst, "rb") as f:
+            original = f.read()
+    wanted = None
+    if src:
+        with open(src, "rb") as f:
+            wanted = f.read()
+    if not src or original == wanted:
+        yield None
+        return
+    sys.stderr.write("[refs] using %s for this run\n" % os.path.relpath(src, ROOT))
+    shutil.copyfile(src, dst)
+    try:
+        yield src
+    finally:
+        if original is None:
+            os.remove(dst)
+        else:
+            with open(dst, "wb") as f:
+                f.write(original)
+
+
+PITCH_INFO = re.compile(r"^INFO\s+(.+? pitch): .*?\(([+-]\d+)%\)")
+
+
+def photo_attention(gate, limit=50):
+    """INFO lines about floor/bay pitch that differ from the photo by >= limit %: the photo check never fails on them,
+    but a facade that reads blank or wrongly spaced shows up here first."""
+    out = []
+    for line in (gate.get("photo") or {}).get("lines", []):
+        m = PITCH_INFO.match(line)
+        if m and abs(int(m.group(2))) >= limit:
+            out.append("%s %s%%" % (m.group(1), m.group(2)))
+    return out
 
 
 def require_project():
@@ -321,7 +368,8 @@ def cycle_once(args, generator, env_over, label, pin_asset=False):
     if label:
         cmd += ["--label", label]
     env = dict(os.environ, **env_over) if env_over else None
-    code, log = run(cmd, env)
+    with refs_for_env(env_over):
+        code, log = run(cmd, env)
     os.makedirs(os.path.join(ROOT, "work", "logs"), exist_ok=True)
     log_path = os.path.join(ROOT, "work", "logs", "last_cycle.log")
     with open(log_path, "w", encoding="utf-8") as f:
@@ -366,10 +414,14 @@ def cycle_once(args, generator, env_over, label, pin_asset=False):
         gate["status"] = status
         gate.setdefault("checks", {})["photo_review"] = "NEEDS_HUMAN_REVIEW"
     elif visual_pending:
-        status = "INCOMPLETE"
+        attention = photo_attention(gate)
+        status = "NEEDS_HUMAN_REVIEW" if attention else "INCOMPLETE"
         gate["status"] = status
         gate.setdefault("checks", {})["visual_review"] = "NOT_CHECKED"
         gate.setdefault("gate", {}).setdefault("incomplete", []).append("visual_review=NOT_CHECKED")
+        if attention:
+            gate["checks"]["photo_review"] = "NEEDS_HUMAN_REVIEW"
+            gate["gate"]["incomplete"].append("photo_attention=" + "; ".join(attention))
     if (human_pending or visual_pending) and gate_path:
         write_json(os.path.join(ROOT, gate_path), gate)
     next_action = next_for(status, os.path.basename(generator), args.mode)
@@ -378,6 +430,9 @@ def cycle_once(args, generator, env_over, label, pin_asset=False):
     elif visual_pending:
         next_action = {"command": review_command(gate, pin_asset),
                        "reason": "inspect the listed current artifacts, then record the review"}
+        if status == "NEEDS_HUMAN_REVIEW":
+            next_action["reason"] = ("large photo pitch differences (%s); compare the same camera photo and model first, "
+                                     "then record the review") % "; ".join(photo_attention(gate))
     brief = builder_brief(gate, status)
     state.update({
         "current_stage": f"{args.mode}:{status}", "generator": os.path.relpath(generator, ROOT),
@@ -660,13 +715,15 @@ def review(args):
     if review_status == "PASS":
         state["reviewed_preview_hash"] = state.get("current_preview_hash")
     gate.setdefault("checks", {})["visual_review"] = review_status
+    if review_status == "PASS":
+        gate["checks"].pop("photo_review", None)
     other_failure = any(value == "FAIL" for key, value in gate.get("checks", {}).items() if key != "visual_review")
     other_missing = gate.get("mode") == "final" and any(value in ("NOT_CHECKED", "NOT_CREATED")
                         for key, value in gate.get("checks", {}).items() if key != "visual_review")
     gate["status"] = ("FAIL" if args.status == "FAIL" or other_failure else "INCOMPLETE"
                       if other_missing or review_status != "PASS" else "PASS")
     incomplete = gate.setdefault("gate", {}).setdefault("incomplete", [])
-    incomplete = [item for item in incomplete if not item.startswith("visual_review=")]
+    incomplete = [item for item in incomplete if not item.startswith(("visual_review=", "photo_attention="))]
     if review_status != "PASS":
         incomplete.append(f"visual_review={review_status}")
     gate["gate"]["incomplete"] = incomplete
@@ -675,7 +732,7 @@ def review(args):
     if review_status == "PARTIAL":
         state["next_action"] = {"command": review_command(gate, bool(args.asset)), "reason": "review all required current artifacts"}
     elif review_status == "NEEDS_HUMAN_REVIEW":
-        state["next_action"] = {"command": None, "reason": "visual input unavailable; a human must inspect the current artifacts"}
+        state["next_action"] = {"command": None, "reason": "recorded as NEEDS_HUMAN_REVIEW: inspect the current artifacts, then record PASS or FAIL with agent.py review (if you can view images, do it now instead of leaving this)"}
     else:
         state["next_action"] = next_for(gate["status"], gate.get("generator", ""), gate.get("mode", "quick"))
     save_state(state)
@@ -705,17 +762,23 @@ def fix(args):
             snapshot = snap_line[7:].strip()
             if not snapshot:
                 raise SystemExit("compare.py did not return a snapshot")
-            state["fix"] = {"request": args.request, "snapshot": snapshot, "asset": asset, "box": args.box,
+            fix_env = parse_env(args.env)
+            state["fix"] = {"request": args.request, "snapshot": snapshot, "asset": asset, "box": args.box, "env": fix_env,
                             "generator": os.path.relpath(generator, ROOT), "before_hash": digest(generator)}
             state["current_stage"] = "fix:edit_pending"
-            finish_cmd = f"python tools/agent.py fix --project {NAME} --generator {os.path.basename(generator)} --finish --json"
+            env_flags = "".join(f" --env {k}={v}" for k, v in fix_env.items())
+            finish_cmd = f"python tools/agent.py fix --project {NAME} --generator {os.path.basename(generator)} --finish{env_flags} --json"
             state["next_action"] = {"command": finish_cmd, "reason": "edit only the requested scope, then run the command"}
             save_state(state)
             emit({"status": "EDIT_PENDING", "snapshot": snapshot, "next_action": state["next_action"]}, args.json)
         fix_state = state.get("fix")
         if not fix_state:
             raise SystemExit("no pending fix; run fix without --finish first")
-        code, log = run([PY, os.path.join(KIT, "tools", "cycle.py"), generator, "--mode", "final", "--json", "--label", "fix"])
+        fix_env = dict(fix_state.get("env") or {}, **parse_env(args.env))
+        fix_label = "fix" + "".join("_" + v for v in fix_env.values())
+        with refs_for_env(fix_env):
+            code, log = run([PY, os.path.join(KIT, "tools", "cycle.py"), generator, "--mode", "final", "--json", "--label", fix_label],
+                            dict(os.environ, **fix_env) if fix_env else None)
         gate = None
         for line in log.splitlines():
             if line.startswith("[json] "):
@@ -730,7 +793,10 @@ def fix(args):
             diff_code, diff_log = run(diff_cmd)
             compare_status = "FAIL" if diff_code else "PASS"
         else:
-            diff_code, diff_log = 0, "NOT_CHECKED: current build did not produce the expected asset"
+            built = (gate or {}).get("asset")
+            diff_code = 0
+            diff_log = ("NOT_CHECKED: the final build produced %s, expected %s. A generator that picks the asset from an "
+                        "environment variable needs --env KEY=VALUE on fix (begin or --finish)." % (built, fix_state["asset"]))
             compare_status = "NOT_CHECKED"
         status = "FAIL" if code == 1 or diff_code or not gate or (gate.get("checks") or {}).get("build") == "FAIL" else "INCOMPLETE" if code == 2 else "PASS"
         gen_hash = digest(generator)
@@ -739,12 +805,20 @@ def fix(args):
         preview_hash = digest(preview_path) if preview_path and os.path.isfile(preview_path) else None
         if state.get("generator_hash") != gen_hash or state.get("reviewed_preview_hash") != preview_hash:
             state["visual_review"] = "NOT_CHECKED"
+        if status == "PASS" and compare_status == "NOT_CHECKED":
+            status = "INCOMPLETE"                              # a skipped outside-scope comparison is not a pass
+            if gate:
+                gate["status"] = status
         visual_pending = status == "PASS" and state.get("visual_review") != "PASS"
         if visual_pending:
-            status = "INCOMPLETE"
+            attention = photo_attention(gate) if gate else []
+            status = "NEEDS_HUMAN_REVIEW" if attention else "INCOMPLETE"
             if gate:
                 gate["status"] = status
                 gate.setdefault("checks", {})["visual_review"] = "NOT_CHECKED"
+                if attention:
+                    gate["checks"]["photo_review"] = "NEEDS_HUMAN_REVIEW"
+                    gate.setdefault("gate", {}).setdefault("incomplete", []).append("photo_attention=" + "; ".join(attention))
         state["current_stage"] = f"fix:{status}"
         state["generator"] = os.path.relpath(generator, ROOT)
         state["generator_hash"] = gen_hash
@@ -843,6 +917,8 @@ def main():
     p.add_argument("--asset", default="")
     p.add_argument("--box", default="")
     p.add_argument("--finish", action="store_true")
+    p.add_argument("--env", action="append", default=[], metavar="KEY=VALUE",
+                   help="environment variable for the generator, e.g. ASSET=D108 (saved at begin, reused by --finish)")
     p.set_defaults(fn=fix)
     args = ap.parse_args()
     if args.cmd == "fix" and not args.finish and not args.request:
