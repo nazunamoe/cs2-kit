@@ -359,6 +359,10 @@ def main():
             for l in lines_l:
                 if l.startswith(("HOLE", "HOLE_SMALL", "NO_TEXTURE", "at gen", "near front", "WARN LOD")):
                     print("   " + l)
+                if l.startswith("LODPATTERN"):
+                    print("   " + l)
+                    if l.startswith("LODPATTERN WARN"):
+                        lod.setdefault("notes", []).append(l.split("  (")[0])
         else:
             why = next((l for l in reversed(lines_l) if ".blend" in l or "Blender" in l), "")
             lod["notes"].append(why or (lines_l[-1] if lines_l else "no output"))

@@ -62,7 +62,7 @@ Build order: mass -> windows -> facade parts -> roof -> LOD -> textures -> YAML 
 - `NEEDS_HUMAN_REVIEW`: automated retries stopped or visual input is unavailable.
 - `NOT_APPLICABLE`: no `photo_refs.json` exists.
 - `NOT_CHECKED`: never treat this as verified.
-- `PARTIAL`: some required review artifacts were not inspected.
+- `PARTIAL`: some required review artifacts were not inspected. The gate sets it; it is not a `review --status` value (that takes `PASS`, `FAIL`, `NEEDS_HUMAN_REVIEW`: use `NEEDS_HUMAN_REVIEW` for a partly checked image).
 
 After visual/final, run the exact review command returned in `next_action`. It includes `--artifact` for the current preview and required photo/tile images. Inspect those images before executing it. Example shape:
 

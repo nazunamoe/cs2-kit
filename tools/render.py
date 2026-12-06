@@ -11,6 +11,8 @@ render.py — Blender 없이 미리보기 PNG (numpy 래스터라이저, 정사�
   python tools/render.py output/<asset> -o p.png --views atlas                    아틀라스(BaseColor) 칸 이름 표시
 
 보기 이름: front back left right iso(=-35°) iso2(=35°) iso3 iso4 top lod1 lod2 atlas, 또는 yaw<도>[:pitch<도>]
+  lod1/lod2 에도 각도를 붙일 수 있다: lod1:yaw0:pitch8 (메인과 같은 카메라로 LOD 비교)
+  --lods : 각 보기를 메인·LOD1·LOD2 세 칸으로 나란히 (예: --views front,back --lods)
   yaw 0 = 정면(-Y 쪽에서 봄), 90 = 왼쪽(-X)에서, 180 = 후면, -90 = 오른쪽(+X)에서
 옵션: --size 900x700 (한 칸 크기), --cols N (한 줄의 칸 수. --views 를 안 주면 4, 주면 0 = 모두 한 줄), --mode color|normal|ctrl|emissive (텍스처 종류 확인), --night (발광만 밝게), --nolabel
 """
@@ -349,6 +351,7 @@ def _view_job(arg):
         im = atlas_view(c["texdir"], c["asset"], c["man"], size)
         return im.convert("RGBA") if transparent else im
     M = c["M"]
+    v = v.split(":")[0]                      # "lod1:yaw0:pitch8" -> LOD1 mesh, own camera
     lod2 = v == "lod2"
     if lod2 not in c["tex"]:
         c["tex"][lod2] = Tex(c["texdir"], c["asset"], lod2, mode)
@@ -380,7 +383,7 @@ RENDER_CACHE_VERSION = 4
 def render_cache_key(args):
     """Hash render inputs; texture-only changes invalidate, identical rerenders hit."""
     h = hashlib.sha256()
-    for value in (str(RENDER_CACHE_VERSION), args.views, str(args.cols), args.size, args.zoom or "", args.box or "", args.mode,
+    for value in (str(RENDER_CACHE_VERSION), args.views, str(getattr(args, "lods", False)), str(args.cols), args.size, args.zoom or "", args.box or "", args.mode,
                   str(args.night), str(args.nolabel), str(args.transparent), os.path.abspath(args.path)):
         h.update(value.encode("utf-8"))
     path = os.path.abspath(args.path)
@@ -408,8 +411,11 @@ def main():
     ap.add_argument("--night", action="store_true")
     ap.add_argument("--nolabel", action="store_true")
     ap.add_argument("--no-cache", action="store_true")
+    ap.add_argument("--lods", action="store_true", help="each view three times: main, LOD1, LOD2 (same camera)")
     ap.add_argument("--transparent", action="store_true", help="RGBA PNG with a transparent background (building silhouette); the label is dropped")
     a = ap.parse_args()
+    if a.cols is None and a.lods:
+        a.cols = 3                                  # one row per view: main | LOD1 | LOD2
     if a.cols is None:
         a.cols = 0 if a.views else PREVIEW_COLS
     a.views = a.views or PREVIEW_VIEWS
@@ -440,16 +446,22 @@ def main():
         v = v.strip()
         if v == "atlas":
             jobs.append((v, None, None, None)); continue
-        if v in PRESET:
-            yaw, pitch = PRESET[v]
+        toks = v.split(":")
+        if toks[0] in PRESET:                  # preset name, optionally followed by its own yaw/pitch (lod1:yaw0:pitch8)
+            yaw, pitch = PRESET[toks[0]]
+            toks = toks[1:]
         else:
             yaw, pitch = 0.0, 8.0
-            for tok in v.split(":"):
-                if tok.startswith("yaw"):
-                    yaw = float(tok[3:])
-                elif tok.startswith("pitch"):
-                    pitch = float(tok[5:])
+        for tok in toks:
+            if tok.startswith("yaw"):
+                yaw = float(tok[3:])
+            elif tok.startswith("pitch"):
+                pitch = float(tok[5:])
         title = f"{v}  yaw {yaw:g} pitch {pitch:g}" + (f"  zoom {a.zoom}" if zoom else "")
+        if a.lods and v.split(":")[0] not in ("lod1", "lod2"):
+            for g in ("main", "lod1", "lod2"):
+                jobs.append((g if g != "main" else v, yaw, pitch, f"{g}  yaw {yaw:g} pitch {pitch:g}"))
+            continue
         jobs.append((v, yaw, pitch, title))
     common = (a.path, size, zoom, box, a.night, not a.nolabel, a.mode, a.transparent)
     ims = None
@@ -459,7 +471,7 @@ def main():
         # 프로세스 풀과 달리 에셋·4096² 텍스처를 한 번만 읽는다 (프로세스 기동 + 재로드가 렌더보다 길었다).
         try:
             from concurrent.futures import ThreadPoolExecutor
-            for lod2 in {j[0] == "lod2" for j in jobs if j[1] is not None}:      # 텍스처는 미리 한 번
+            for lod2 in {j[0].split(":")[0] == "lod2" for j in jobs if j[1] is not None}:      # 텍스처는 미리 한 번
                 _CTX[a.path]["tex"][lod2] = Tex(texdir, asset, lod2, a.mode)
             with ThreadPoolExecutor(max_workers=min(n_real, os.cpu_count() or 2)) as ex:
                 ims = list(ex.map(_view_job, [(j, common) for j in jobs]))

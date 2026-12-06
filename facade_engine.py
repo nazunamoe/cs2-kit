@@ -370,6 +370,10 @@ def walls_of(xs, ys, H):
     return out
 
 
+LOD1_MIN_FRAME = 0.15        # frame members at least this wide are painted on LOD1 too (was 0.6: 0.4 m piers vanished)
+LOD1_NO_PAINT = ("dsill",)    # zone paints kept main-only (light sill panels, low contrast); dict(main_only=True) per paint
+
+
 def roofs_of(xs, ys, H):
     """roof caps merged into rectangles: (x0, x1, y0, y1, z)"""
     rects = []
@@ -2125,7 +2129,7 @@ def cream_split(T, pieces):
 def build_wframe(main, lod1, w, a0, a1, z0, z1, lv, WFs):
     """white frame members proud of a wall piece (this complex: white grid / bands / staggered S frames on grey panels).
     WFs = list of dict(r=[(a0, a1, dz0, dz1[, out])], f=(first, last floor), p=period floors, out=0.15, mat="fin",
-    lod1_min=0.6): rects measured as one typical period on the scan elevation (scripts/wmask.py, median over many periods),
+    lod1_min=LOD1_MIN_FRAME): rects measured as one typical period on the scan elevation (scripts/wmask.py, median over many periods),
     dz from the floor bottom of the period's first floor, repeated every p floors; pieces that touch vertically become one
     box. All groups of a zone are handled together so a band can stop 2 cm inside a more proud pier"""
     merged = []
@@ -2140,7 +2144,7 @@ def build_wframe(main, lod1, w, a0, a1, z0, z1, lv, WFs):
                 q0, q1 = max(r[0], a0), min(r[1], a1)
                 zb, zt = max(lv[k - 1] + r[2], z0), min(lv[k - 1] + r[3], z1)
                 if q1 - q0 > 0.05 and zt - zb > 0.05:
-                    rects.append([q0, q1, zb, zt, r[4] if len(r) > 4 else out_, mat, WF.get("lod1_min", 0.6)])
+                    rects.append([q0, q1, zb, zt, r[4] if len(r) > 4 else out_, mat, WF.get("lod1_min", LOD1_MIN_FRAME)])
         rects.sort(key=lambda q: (round(q[0], 3), round(q[1], 3), q[4], q[2]))
         for q in rects:
             m = merged[-1] if merged else None
@@ -2280,6 +2284,8 @@ def build_part(A, T, unit0=0):
                     zt = lv[k - 1] + p1
                     if a0 - 1e-6 <= q0 and q1 <= a1 + 1e-6 and z0 - 1e-6 <= zb and zt <= z1 + 1e-6:
                         K.paint(main, w["axis"], w["c"], w["s"], q0, q1, zb, zt, m["mat"], layer=m.get("layer", 1))
+                        if m["mat"] not in LOD1_NO_PAINT and not m.get("main_only"):   # LOD1 keeps the colour strips (facade pattern)
+                            K.paint(lod1, w["axis"], w["c"], w["s"], q0, q1, zb, zt, m["mat"], layer=m.get("layer", 1))
             # lighter HORIZONTAL-striped panel under the front small windows (scan 1.19 x panel)
             if zone.get("mat") in ("dpanel", "dpanelh") and side == "B" and not zone.get("nosill"):   # back: light panel round the wide band windows + under small ones
                 for h in holes:
@@ -2304,6 +2310,8 @@ def build_part(A, T, unit0=0):
                     fo = zone.get("fin_out", 0.3)
                     if a0 - 1e-6 <= fc - fw / 2 and fc + fw / 2 <= a1 + 1e-6:
                         K.axbox(main, w["axis"], w["c"], w["s"], fc - fw / 2, fc + fw / 2, 0.0, fo, fz0, ft, zone.get("fin_mat", "fin"))
+                        if fw <= 0.6:                       # thin fin: no LOD1 box, but a flat strip so the vertical pattern stays
+                            K.paint(lod1, w["axis"], w["c"], w["s"], fc - fw / 2, fc + fw / 2, fz0, min(ft, z1), zone.get("fin_mat", "fin"), layer=2)
                         for mb in (main,) + ((lod1,) if fw > 0.6 else ()):
                             if mb is lod1:
                                 K.axbox(lod1, w["axis"], w["c"], w["s"], fc - fw / 2, fc + fw / 2, 0.0, fo, fz0, ft, zone.get("fin_mat", "fin"))
@@ -2319,6 +2327,7 @@ def build_part(A, T, unit0=0):
                     f0 = a0 + pad + k * 1.2
                     if a0 + 0.05 < f0 and f0 + 0.2 < a1 - 0.05:
                         K.axbox(main, w["axis"], w["c"], w["s"], f0, f0 + 0.2, 0.0, 0.3, max(z0, base_top), z1, "fin")
+                        K.paint(lod1, w["axis"], w["c"], w["s"], f0, f0 + 0.2, max(z0, base_top), z1, "fin", layer=2)   # LOD1: flat strip
             flush = False                        # every glass opening is inset (also in curtain-wall-look zones)
             depth = CW_IN if typ in ("C", "B") else WIN_IN
             if flush:                            # curtain-wall look: flush glass, full wall behind

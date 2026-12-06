@@ -9,6 +9,7 @@
   --front front|back|left|right : 게임에서 도로 쪽이 될 생성기 면 (기본 back)
   --rot 0|90|180|270            : 위에서 본 반시계 회전 각도 (--front 대신; 90 = left 면이 도로 쪽, 270 = right)
   --suffix R                    : 이름 끝에 붙임(<base>R_L1_..). 같은 이름이면 게임이 이전에 가져온 에셋을 그대로 쓴다
+                                  (같은 이름으로 다시 만들면 파일은 덮어쓴다: 게임에서 옛 가져오기를 지우고 다시 가져온다. 덮어쓴 이름은 NOTE 로 알림)
 
 검증(같은 Blender 실행 안): 새 FBX 와 원본 FBX 를 다시 읽어 정점이 회전 행렬로 정확히 대응하는지,
 삼각형 수·bbox 크기가 맞는지 확인하고 FLIP OK / FLIP FAIL 을 출력한다.
@@ -87,6 +88,7 @@ def _outer(argv):
     road_face = {v: k for k, v in FRONT_TO_ROT.items()}[rot]
     out_root = os.path.abspath(out_root)
     ok_all = True
+    overwritten = []
     for src in (os.path.abspath(a) for a in argv):
         asset = os.path.basename(src.rstrip("\\/"))
         blend = os.path.join(src, asset + ".blend")
@@ -106,6 +108,7 @@ def _outer(argv):
         dst = os.path.join(out_root, new)
         if os.path.isdir(dst):
             shutil.rmtree(dst)
+            overwritten.append(new)
         os.makedirs(dst)
         for png in glob.glob(os.path.join(src, "*.png")):
             b = os.path.basename(png)
@@ -130,6 +133,11 @@ def _outer(argv):
         lines = [ln for ln in r.stdout.splitlines() if ln.startswith("[game_flip]") or ln.startswith("FLIP")]
         print("\n".join(lines) if lines else r.stdout[-1500:] + r.stderr[-1500:])
         ok_all &= any(ln.startswith("FLIP OK") for ln in lines)
+    if overwritten:
+        # same name as an earlier copy: the files are replaced, but the game reuses an asset it already imported under
+        # this name (elife_duryu 2026-11-22). Remove the old import in the game before importing again, or use --suffix.
+        print(f"[game_flip] NOTE overwrote {len(overwritten)} existing copy(ies) ({', '.join(overwritten)}): remove the old "
+              "import of the same name in the game first, else the game keeps showing the old model; or pass a new --suffix")
     print(f"GAME_FLIP {'PASS' if ok_all else 'FAIL'} (rot {rot}, road side = generator {road_face})")
     sys.exit(0 if ok_all else 1)
 
