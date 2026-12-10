@@ -298,6 +298,11 @@ def main():
             ok = False
             print(f"  NO_TEXTURE {mesh}: {', '.join(miss)} missing (copy the main maps under this name)")
     verdict = ("QUICK " + ("ok" if ok else "bad")) if a.quick else ("PASS" if ok else "FAIL")
+    if not a.quick and os.environ.get("LOD_PATTERN", "1") != "0":
+        # facade pattern lost in LOD1 (colour strips, thin piers, fins): WARN only, the verdict is unchanged
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from lod_pattern import line as pattern_line
+        print("  " + pattern_line(os.path.dirname(path), os.path.join(out, "pattern.png")))
     if marginal and not a.quick:
         print(f"  WARN LOD main/LOD margin is above {MARGIN:.2f}% but below the {LIMIT:.2f}% limit")
     print(f"LODCHECK {verdict} " + " | ".join(summary)

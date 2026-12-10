@@ -114,8 +114,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("generator")
     ap.add_argument("--out", default="output")
-    ap.add_argument("--views", default="front,iso2,back,iso")
-    ap.add_argument("--size", default="700x520")
+    ap.add_argument("--views", help="preview views, passed to render.py (default: its 8 views around the building)")
+    ap.add_argument("--cols", type=int, help="preview views per row, passed to render.py (default: 4 with the default views)")
+    ap.add_argument("--size", default="700x520", help="size of one preview view")
     ap.add_argument("--list", type=int, default=3)
     ap.add_argument("--no-render", action="store_true")
     ap.add_argument("--tiles", action="store_true", help="also run tools/tile_compare.py (tile-by-tile detail check vs photos)")
@@ -180,9 +181,13 @@ def main():
         if a.backface_check:
             jobs["backface"] = pool.submit(run, [py, os.path.join(HERE, "backface_check.py"), asset_dir, "--res", "128"])
         if not a.no_render:
-            jobs["render"] = pool.submit(run, [py, os.path.join(HERE, "render.py"), asset_dir, "-o",
-                                               os.path.join(ROOT, "previews", asset + ".png"),
-                                               "--views", a.views, "--size", a.size])
+            cmd = [py, os.path.join(HERE, "render.py"), asset_dir, "-o",
+                   os.path.join(ROOT, "previews", asset + ".png"), "--size", a.size]
+            if a.views:
+                cmd += ["--views", a.views]
+            if a.cols is not None:
+                cmd += ["--cols", str(a.cols)]
+            jobs["render"] = pool.submit(run, cmd)
         if want_visual:
             jobs["visual"] = pool.submit(run, [py, os.path.join(HERE, "visual_check.py"), asset_dir]
                                          + (["--tiles", "--top", "3"] if want_tiles else []))
@@ -354,6 +359,10 @@ def main():
             for l in lines_l:
                 if l.startswith(("HOLE", "HOLE_SMALL", "NO_TEXTURE", "at gen", "near front", "WARN LOD")):
                     print("   " + l)
+                if l.startswith("LODPATTERN"):
+                    print("   " + l)
+                    if l.startswith("LODPATTERN WARN"):
+                        lod.setdefault("notes", []).append(l.split("  (")[0])
         else:
             why = next((l for l in reversed(lines_l) if ".blend" in l or "Blender" in l), "")
             lod["notes"].append(why or (lines_l[-1] if lines_l else "no output"))

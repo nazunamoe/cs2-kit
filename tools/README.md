@@ -5,13 +5,15 @@
 
 | 폴더 | 무엇 | 대표 명령 |
 |---|---|---|
-| `tools/*.py` (코어) | 만들기·검사·그림·사진 비교·프로젝트 관리 | `cycle.py`, `check.py`, `render.py`, `photo_check.py`, `tile_compare.py`, `sat_grid.py`, `extract_texture.py`, `facade_paint.py`, `glb_measure.py`, `compare.py`, `project.py`, `state.py`, `docs_gen.py`, `run_blender.py` (`put/edit/show.py` 는 코드 편집 도우미) |
+| `tools/*.py` (코어) | 만들기·검사·그림·사진 비교·프로젝트 관리 | `cycle.py`, `check.py`, `render.py`, `photo_check.py`, `tile_compare.py`, `sat_grid.py`, `extract_texture.py`, `facade_paint.py`, `glb_measure.py`, `compare.py`, `project.py`, `state.py`, `docs_gen.py`, `run_blender.py`, `game_flip.py`(게임 도로 쪽을 90° 단위로 돌린 사본), `make_icons.py`(프로젝트 `output/` 전체의 투명 건물 아이콘 512/256/128 → `projects/<이름>/icons/`; `python tools/make_icons.py <프로젝트>`) (`put/edit/show.py` 는 코드 편집 도우미) |
 | `tools/qa/` | **검증** (보고 전) | `verify.py`(병렬 일괄; `--fast` 반복용, `--all-shots`, 점수 기록), `cmp_all.py`(meta 사진 전부 비교), `plane_compare.py`(같은 평면 자동 채점), `lod_check.py`(투명 구멍; `--quick`), `cmp_cam.py`(사진과 같은 카메라 비교), `lodcam.py`(LOD 하나만 뒷면 숨김 렌더), `modcam.py`(낮은 거리 카메라 렌더) |
 | `tools/scan/` | 스캔(.glb) 분석·읽기 | `scan_tool.py list|info|roof|slice|elev|top|compare|report`, `scanlib.py`; 텍스처 풀기 `ktx2raw.js`+`raw2png.py`(KTX2→PNG; 변환기 `basis/` 는 배포본에 없음 — three.js `examples/jsm/libs/basis` 의 `basis_transcoder.cjs/.wasm` 을 `tools/scan/basis/` 에 둔다), `strip_glb.py`(블렌더용); 단면·높이장 `slice.py`, `slicez.py`, `toplevels.py`, `toptable.py`; 위에서 본 정사영 `top.py` |
 | `tools/facade/` | 입면 측정·비교 (스캔 정사영, 창·띠·난간 측정, VR 카메라 렌더) | `pair_ortho.py`(단일 면, 또는 `--frames` 여러 면 일괄), `elevstat.py cols|profile|runs|rows`, `winlist.py`, `wmask.py`, `model_photo_cam.py`, `scan_photo_cam.py`, `elev.py`, `scancam.py`, `scancam_raw.py`, `rail_edges→rail_survey→rail_decide→rail_table`(활성 프로젝트의 생성기를 `_gen.py` 가 찾음), `vsphoto.py`, `coplanar_diag.py` … README |
 | `tools/photo_facade/` | 특정 생성기 구조(평면 API `HALF`, `edges_of()`, `floor_z()` …)와 사진 등록부에 묶인 도구. 같은 일을 생성기 없이 하는 공용판 = `tools/facade_paint.py` + `tools/facade/winlist.py` | `refuge_scan.py`, `window_template.py` … README |
 
 `tools/sync_branches.py` 는 저장소 관리용이다(프로젝트 chdir 없음). 원격에서 fetch 한 뒤 로컬 브랜치를 **ff-only**로만 맞추고, 브랜치 간 드리프트(한쪽에만 있는 커밋)를 보고한다. `--check` 는 쓰기 없이 검사만 하고 드리프트가 있으면 exit 1.
+
+한 생성기가 환경변수로 여러 에셋을 만들 때(`TOWER=I|L|M` 등): `agent.py cycle --variants TOWER=L,I,M --mode final` 이 값마다 게이트를 돌리고(라벨 `_<값>`, 종료 코드는 가장 나쁜 것), `agent.py review --asset <이름>` 이 그 에셋의 저장 상태(`work/assets/<에셋>.json`)로 리뷰한다. `agent.py assets` 는 에셋별 상태 목록이다. `work/agent_state.json` 은 계속 "마지막 실행"이다.
 
 `tools/state.py` 는 `work/agent_state.json` 을 `work/state.yaml` 로 투영한다(단계·게이트·산출물 해시). `tools/docs_gen.py` 는 각 도구의 `--help` 로 `docs/agent/TOOL_<name>.md` 를 다시 쓴다. 둘 다 프로젝트/키트 루트에서 실행한다.
 

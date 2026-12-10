@@ -9,15 +9,21 @@ python tools/agent.py doctor --project P --json
 python tools/agent.py resume --project P --json
 python tools/agent.py cycle --project P --generator G --mode quick|visual|final --label STEP --brief --json
 python tools/agent.py review --project P --status PASS|FAIL|NEEDS_HUMAN_REVIEW --note NOTE --artifact PATH --json
+python tools/agent.py cycle --project P --generator G --mode final --variants TOWER=L,I,M --label STEP --json   # one gate per value of an env var the generator reads
+python tools/agent.py cycle --project P --generator G --env TYPE=C --json                                      # fixed env var(s) for the generator
+python tools/agent.py review --project P --asset NAME --status PASS --note NOTE --artifact PATH --json         # review a saved asset (exact name or unique substring)
+python tools/agent.py assets --project P [--json]                                                              # status of every asset that went through a cycle
 python tools/agent.py photos --project P --page 0 --page-size 16 --json
 python tools/agent.py observe --project P --photo photos/front.jpg --side front --note NOTE --json
 python tools/agent.py probe --project P --shot 101_side5.png --frame work/frame_101.json --px X,Y [--px X,Y | --frac FX,FY] --json
 python tools/agent.py colordiff --project P --shot 103_side15.png --frame work/frame_103.json --color tan --json
-python tools/agent.py fix --project P --generator G --request TEXT --box=x0,x1,y0,y1,z0,z1 --json
-python tools/agent.py fix --project P --generator G --finish --json
+python tools/agent.py fix --project P --generator G --request TEXT --box=x0,x1,y0,y1,z0,z1 [--env KEY=VALUE] --json   # --env is saved and reused by --finish
+python tools/agent.py fix --project P --generator G --finish [--env KEY=VALUE] --json
 ```
 
 The agent result contains `status`, per-check states, errors/warnings, `next_action`, and paths to detailed gate/log/state files. It deliberately does not echo the full report. Agent runs use a per-project lock and explicit project paths. A lock whose process has exited (or whose pid was recycled) is removed with a `[lock]` notice on stderr; a lock held by a live run ends the command with exit code 3 and, with `--json`, `{"status": "LOCKED", "pid": ...}` on stdout. Exit codes: 0 PASS, 1 FAIL, 2 INCOMPLETE, 3 LOCKED.
+
+When one generator builds several assets (an env var picks the tower or type), `agent.py cycle --variants KEY=a,b,c` runs the chosen mode once per value under one lock: labels become `<label>_<value>`, the exit code is the worst of the runs, and each variant's `next_action` review command already carries `--asset`. Every cycle and review also writes `work/assets/<asset>.json`, so reviewing one asset no longer loses another's state; `work/agent_state.json` (and `resume`, `doctor`, the Stop hook) still mean "last run". Run `agent.py assets` to see all of them. Per-asset refs: when a run's env value names `refs/photo_refs_<value>.json` (e.g. `ASSET=D108` -> `refs/photo_refs_D108.json`), `cycle` and `fix` use it as `photo_refs.json` for that run only and restore the original byte for byte afterwards. `fix` takes `--env KEY=VALUE` (saved at begin, reused by `--finish`) so a multi-asset generator is built and compared for the right asset; if the finish build is another asset the outside-scope comparison is NOT_CHECKED and the result is INCOMPLETE, never PASS. While the image review is pending, a photo check whose INFO lines show a floor or bay pitch off by 50% or more turns the result into NEEDS_HUMAN_REVIEW (`photo_attention=...` in `gate.incomplete`, listed in `next_action.reason`); recording `review --status PASS` clears it. The NEEDS_HUMAN_REVIEW note no longer claims that image input is unavailable. `check.py` now names the material that blocks windows (`WIN_BLOCKED ... | blocked by: rail x75 (min 0.115 m) | columns (x,y): ...`, also in the error's `detail`): an alpha rail bar or grille bar hitting a window check point is the usual cause, so change that part's width or phase slightly. Old z-up OBJ exports (test4) are rotated upright by `objio.load_asset` when the main mesh sinks below the ground.
 
 `probe` (read-only, needs the asset `.blend` from a final build) answers "which face, material and coordinate does this photo pixel land on?" before you edit: it casts a ray through the pixel with the same camera as `tools/qa/cmp_cam.py --frame` (LOD meshes removed) and prints the object (main or window), atlas region, normal, asset xyz and generator xyz. Pixels are in the original photo; `--frac` takes fractions of width and height. Parts the generator rotates are not converted to local coordinates. 104 needs `--frame work/frame_104_gen.json`.
 
@@ -62,10 +68,14 @@ Tags are suggestions tied to actual warnings/errors, not reasons to alter measur
 ## Render and photo comparison
 
 ```bash
-python tools/render.py output/A -o previews/a.png --views front,iso,top,lod1,lod2
+python tools/render.py output/A -o previews/v.png                    # default preview: 8 views around the building, 4x2 (cycle uses this)
+python tools/render.py output/A -o previews/a.png --views front,iso,top,lod1,lod2   # explicit views: one row unless --cols N
 python tools/render.py output/A -o previews/z.png --views front --zoom 3,0.5,0.1
 python tools/render.py output/A -o previews/b.png --views yaw30:pitch5 --box=-10,10,-5,3,0,8
+python tools/render.py output/A -o previews/l.png --views front,back --lods            # main | LOD1 | LOD2 per view, same camera
+python tools/render.py output/A -o previews/l1.png --views front,lod1:yaw0:pitch8       # lod1/lod2 accept their own yaw/pitch
 python tools/render.py output/A -o previews/n.png --views front --night
+python tools/render.py output/A -o previews/t.png --views iso --size 1600x1600 --transparent   # RGBA silhouette PNG (no antialiasing: render large and downscale); see tools/make_icons.py
 python tools/photo_check.py output/A
 python tools/tile_compare.py output/A --tile-m 6x5 --top 3
 ```
@@ -75,6 +85,8 @@ Photo refs map road/satellite image corners to model walls. `photo_check` measur
 `visual_check.py` loads the asset once, warps each photo once, and shares the elevation render between photo and tile metrics. Floor-pitch mismatch guidance requires usable photo and model patterns. Colour metrics use trusted tiles only; mixed, high-edge, and vegetation-heavy tiles are reported separately. `previews/elevation_cache/` computes mesh/texture fingerprints once per loaded asset and retains at most 64 images.
 
 Run `python tools/qa/lod_check.py --self-test` for the LOD baseline: a closed cube must PASS and an open-front cube must FAIL.
+
+The full `lod_check` also prints `LODPATTERN ok|WARN` (`tools/qa/lod_pattern.py`, also standalone): main and LOD1 rendered from the same four sides, 4x4-pixel averages, share of cells whose colour differs by more than 40; above 2 % is a WARN (verdict unchanged, note in the gate). It catches a facade pattern that LOD1 lost (colour strips, thin piers, fins) and a different texture scale. `LOD_PATTERN=0` skips it. In `facade_engine`, zone `paints` now go to LOD1 too (except `dsill`, or `dict(main_only=True)`), `wf` frames from 0.15 m wide (`LOD1_MIN_FRAME`, was 0.6), and fins up to 0.6 m wide are a flat strip on LOD1.
 
 ## Photo measurement and materials
 
@@ -124,6 +136,15 @@ python tools/run_blender.py G -- --out output
 ```
 
 `--obj` skips FBX for fast iteration. Without `--obj`, the bpy module is used when found, otherwise Blender; `RUN_BLENDER_ENGINE=exe` forces the app. `pip install bpy` in a matching venv (Blender 5.0 → Python 3.11) writes the same FBX headlessly, with no Blender install; `tools/run_blender.py --fbx2obj` can also read FBX back without Blender. The LOD check prefers the Blender app when present (Workbench renders ~5x faster there) and otherwise uses bpy; `LOD_ENGINE=exe|py` forces one. `compare.py diff --box` fails on mesh changes outside the box; window UVs are compared by position because atlas allocation can reorder them. `--json` writes the same diff as structured data (mesh counts, out-of-box count, changed texture regions) and prints a `MESHDIFF PASS|FAIL` line; `agent.py fix` runs the same diff after its final cycle.
+
+## Game road side (rotated game copy)
+
+```bash
+python tools/game_flip.py projects/P/output/A [projects/P/output/B ...] --out projects/P/output_game --front back
+python tools/game_flip.py projects/P/output/A --out projects/P/output_game --rot 90
+```
+
+CS2 takes the road side from the model's -Y face, and rotating a building while placing it rotates the lot too, so the road edge never changes in game. `game_flip.py` writes a rotated copy for the game instead; the generator and `output/` stay untouched and every check keeps running in generator coordinates. `--front front|back|left|right` names the generator face that should face the road; `--rot` is the same in degrees counter-clockwise from above (90 = left, 180 = back, 270 = right). It reads the asset's saved `.blend` (run the final gate first; a `.blend` older than the FBX is refused), bakes the rotation into the mesh data (a rotation, never a mirror), re-exports with the same FBX settings as `cs2kit._bl_export`, copies the PNG maps and tags `manifest.json` with `game_flip`. At 90/270 the footprint swaps, so the lot is recomputed with `cs2kit.asset_name` (default `front_yard` 6 m; an explicit generator `lot=` is not carried over) and the asset, mesh and PNG names change with it. In the same Blender run it re-imports old and new FBX and checks vertex positions, triangle counts, sizes and the mesh name inside each FBX, then prints `FLIP OK|FAIL` and a final `GAME_FLIP PASS|FAIL`. Needs the Blender app (`tools/blender_path.txt`). Run `lod_check` on the copy folder before shipping; it writes to the same `previews/lod_check/<asset>/` as the original when the name is unchanged. A 180° copy keeps the original name unless `--suffix X` is given (`<base>X_L1_WxD`, letters/digits only). Use a suffix whenever the original was already imported: with the same name the game reuses the earlier import and the road side does not change. Rebuilding a copy under its existing name overwrites the files and prints `NOTE overwrote ...`: remove the old import of that name in the game before importing again.
 
 ## Preset/socket mode (v1, optional)
 

@@ -3,7 +3,7 @@
 render.py — Blender 없이 미리보기 PNG (numpy 래스터라이저, 정사영). output/<asset>/ 의 OBJ + BaseColor 사용.
 
 사용:
-  python tools/render.py output/<asset> -o previews/a.png                       기본 4방향 (정면·우측 사선·후면·좌측 사선)
+  python tools/render.py output/<asset> -o previews/a.png                       기본 8방향, 4x2 (한 바퀴: 정면·사선·옆·사선·후면·사선·옆·사선)
   python tools/render.py output/<asset> -o p.png --views front,iso,top,lod1,lod2
   python tools/render.py output/<asset> -o p.png --views front --zoom 3,0.5,0.1  3배 확대, 가로 50%·높이 10% 지점 중심
   python tools/render.py output/<asset> -o p.png --views yaw30:pitch5 --box=-10,10,-5,3,0,8   일부만 (x0,x1,y0,y1,z0,z1 m)
@@ -11,8 +11,10 @@ render.py — Blender 없이 미리보기 PNG (numpy 래스터라이저, 정사�
   python tools/render.py output/<asset> -o p.png --views atlas                    아틀라스(BaseColor) 칸 이름 표시
 
 보기 이름: front back left right iso(=-35°) iso2(=35°) iso3 iso4 top lod1 lod2 atlas, 또는 yaw<도>[:pitch<도>]
-  yaw 0 = 정면(-Y 쪽에서 봄), 90 = 오른쪽(+X)에서, 180 = 후면
-옵션: --size 900x700, --mode color|normal|ctrl|emissive (텍스처 종류 확인), --night (발광만 밝게), --nolabel
+  lod1/lod2 에도 각도를 붙일 수 있다: lod1:yaw0:pitch8 (메인과 같은 카메라로 LOD 비교)
+  --lods : 각 보기를 메인·LOD1·LOD2 세 칸으로 나란히 (예: --views front,back --lods)
+  yaw 0 = 정면(-Y 쪽에서 봄), 90 = 왼쪽(-X)에서, 180 = 후면, -90 = 오른쪽(+X)에서
+옵션: --size 900x700 (한 칸 크기), --cols N (한 줄의 칸 수. --views 를 안 주면 4, 주면 0 = 모두 한 줄), --mode color|normal|ctrl|emissive (텍스처 종류 확인), --night (발광만 밝게), --nolabel
 """
 import argparse
 import glob
@@ -39,6 +41,9 @@ WINC = np.array([0.33, 0.45, 0.56])
 GLS = np.array([0.55, 0.75, 0.78])
 PRESET = {"front": (0, 8), "back": (180, 8), "left": (90, 8), "right": (-90, 8), "iso": (-35, 22), "iso2": (35, 22),
           "iso3": (145, 22), "iso4": (-145, 22), "top": (0, 89.5), "lod1": (-35, 22), "lod2": (-35, 22)}
+# 기본 미리보기: 카메라가 한 바퀴 도는 순서 (윗줄 앞→왼쪽→뒤 사선, 아랫줄 뒤→오른쪽→앞 사선)
+PREVIEW_VIEWS = "front,iso2,left,iso3,back,iso4,right,iso"
+PREVIEW_COLS = 4
 
 
 def _u8(path, mode="RGBA"):
@@ -337,14 +342,16 @@ _CTX = {}
 
 def _view_job(arg):
     """한 뷰를 그린다 (프로세스마다 에셋·텍스처를 한 번만 읽어 재사용)."""
-    (v, yaw, pitch, title), (path, size, zoom, box, night, label, mode) = arg
+    (v, yaw, pitch, title), (path, size, zoom, box, night, label, mode, transparent) = arg
     if path not in _CTX:
         asset, M, texdir, man = load_asset(path)
         _CTX[path] = dict(asset=asset, M=M, texdir=texdir, man=man, tex={})
     c = _CTX[path]
     if v == "atlas":
-        return atlas_view(c["texdir"], c["asset"], c["man"], size)
+        im = atlas_view(c["texdir"], c["asset"], c["man"], size)
+        return im.convert("RGBA") if transparent else im
     M = c["M"]
+    v = v.split(":")[0]                      # "lod1:yaw0:pitch8" -> LOD1 mesh, own camera
     lod2 = v == "lod2"
     if lod2 not in c["tex"]:
         c["tex"][lod2] = Tex(c["texdir"], c["asset"], lod2, mode)
@@ -355,6 +362,12 @@ def _view_job(arg):
         parts = [(M.get("lod2"), "s"), (M.get("lod2_win"), "window")]
     else:
         parts = [(M.get("main"), "s"), (M.get("win"), "window"), (M.get("gls"), "glass")]
+    if transparent:                                    # colour + silhouette (no antialiasing; supersample with --size and downscale)
+        im = render(parts, tex, yaw, pitch, size, "", zoom, box, night, False)
+        sil = render(parts, tex, yaw, pitch, size, "", zoom, box, night, False, mask=True).convert("L")
+        im = im.convert("RGBA")
+        im.putalpha(sil.point(lambda x: 255 if x > 127 else 0))
+        return im
     return render(parts, tex, yaw, pitch, size, title, zoom, box, night, label)
 
 
@@ -364,14 +377,14 @@ def _file_sig(h, path):
     h.update(f"{os.path.basename(path)}:{st.st_size}:{st.st_mtime_ns}".encode("utf-8"))
 
 
-RENDER_CACHE_VERSION = 3
+RENDER_CACHE_VERSION = 4
 
 
 def render_cache_key(args):
     """Hash render inputs; texture-only changes invalidate, identical rerenders hit."""
     h = hashlib.sha256()
-    for value in (str(RENDER_CACHE_VERSION), args.views, args.size, args.zoom or "", args.box or "", args.mode,
-                  str(args.night), str(args.nolabel), os.path.abspath(args.path)):
+    for value in (str(RENDER_CACHE_VERSION), args.views, str(getattr(args, "lods", False)), str(args.cols), args.size, args.zoom or "", args.box or "", args.mode,
+                  str(args.night), str(args.nolabel), str(args.transparent), os.path.abspath(args.path)):
         h.update(value.encode("utf-8"))
     path = os.path.abspath(args.path)
     asset_dir = path if os.path.isdir(path) else os.path.dirname(path)
@@ -388,8 +401,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("path")
     ap.add_argument("-o", "--out", required=True)
-    ap.add_argument("--views", default="front,iso2,back,iso")
-    ap.add_argument("--size", default="900x700")
+    ap.add_argument("--views", help="comma list of view names or yaw<deg>[:pitch<deg>]; default: 8 views around the building (%s)" % PREVIEW_VIEWS)
+    ap.add_argument("--cols", type=int, help="views per row, 0 = all in one row; default: %d when --views is omitted, else 0" % PREVIEW_COLS)
+    ap.add_argument("--size", default="900x700", help="size of one view, WIDTHxHEIGHT")
     ap.add_argument("--zoom")
     ap.add_argument("--box")
     ap.add_argument("--photo")
@@ -397,7 +411,14 @@ def main():
     ap.add_argument("--night", action="store_true")
     ap.add_argument("--nolabel", action="store_true")
     ap.add_argument("--no-cache", action="store_true")
+    ap.add_argument("--lods", action="store_true", help="each view three times: main, LOD1, LOD2 (same camera)")
+    ap.add_argument("--transparent", action="store_true", help="RGBA PNG with a transparent background (building silhouette); the label is dropped")
     a = ap.parse_args()
+    if a.cols is None and a.lods:
+        a.cols = 3                                  # one row per view: main | LOD1 | LOD2
+    if a.cols is None:
+        a.cols = 0 if a.views else PREVIEW_COLS
+    a.views = a.views or PREVIEW_VIEWS
     cache_dir = os.path.join(proj.ROOT, "previews", "_render_cache")
     cache_file = None
     if not a.no_cache:
@@ -412,7 +433,12 @@ def main():
             cache_file = None
     asset, M, texdir, man = load_asset(a.path)
     _CTX[a.path] = dict(asset=asset, M=M, texdir=texdir, man=man, tex={})    # 뷰 작업이 다시 읽지 않게
-    size = tuple(int(s) for s in a.size.lower().split("x"))
+    try:
+        size = tuple(int(s) for s in a.size.lower().split("x"))
+        if len(size) != 2 or min(size) < 16:
+            raise ValueError
+    except ValueError:
+        raise SystemExit(f"--size must be WIDTHxHEIGHT in pixels, e.g. 900x700 (got '{a.size}')")
     zoom = tuple(float(s) for s in a.zoom.split(",")) if a.zoom else None
     box = tuple(float(s) for s in a.box.split(",")) if a.box else None
     jobs = []
@@ -420,18 +446,24 @@ def main():
         v = v.strip()
         if v == "atlas":
             jobs.append((v, None, None, None)); continue
-        if v in PRESET:
-            yaw, pitch = PRESET[v]
+        toks = v.split(":")
+        if toks[0] in PRESET:                  # preset name, optionally followed by its own yaw/pitch (lod1:yaw0:pitch8)
+            yaw, pitch = PRESET[toks[0]]
+            toks = toks[1:]
         else:
             yaw, pitch = 0.0, 8.0
-            for tok in v.split(":"):
-                if tok.startswith("yaw"):
-                    yaw = float(tok[3:])
-                elif tok.startswith("pitch"):
-                    pitch = float(tok[5:])
+        for tok in toks:
+            if tok.startswith("yaw"):
+                yaw = float(tok[3:])
+            elif tok.startswith("pitch"):
+                pitch = float(tok[5:])
         title = f"{v}  yaw {yaw:g} pitch {pitch:g}" + (f"  zoom {a.zoom}" if zoom else "")
+        if a.lods and v.split(":")[0] not in ("lod1", "lod2"):
+            for g in ("main", "lod1", "lod2"):
+                jobs.append((g if g != "main" else v, yaw, pitch, f"{g}  yaw {yaw:g} pitch {pitch:g}"))
+            continue
         jobs.append((v, yaw, pitch, title))
-    common = (a.path, size, zoom, box, a.night, not a.nolabel, a.mode)
+    common = (a.path, size, zoom, box, a.night, not a.nolabel, a.mode, a.transparent)
     ims = None
     n_real = sum(1 for j in jobs if j[1] is not None)
     if n_real >= 2 and os.environ.get("RENDER_SERIAL") != "1":
@@ -439,7 +471,7 @@ def main():
         # 프로세스 풀과 달리 에셋·4096² 텍스처를 한 번만 읽는다 (프로세스 기동 + 재로드가 렌더보다 길었다).
         try:
             from concurrent.futures import ThreadPoolExecutor
-            for lod2 in {j[0] == "lod2" for j in jobs if j[1] is not None}:      # 텍스처는 미리 한 번
+            for lod2 in {j[0].split(":")[0] == "lod2" for j in jobs if j[1] is not None}:      # 텍스처는 미리 한 번
                 _CTX[a.path]["tex"][lod2] = Tex(texdir, asset, lod2, a.mode)
             with ThreadPoolExecutor(max_workers=min(n_real, os.cpu_count() or 2)) as ex:
                 ims = list(ex.map(_view_job, [(j, common) for j in jobs]))
@@ -449,14 +481,20 @@ def main():
     if ims is None:
         ims = [_view_job((j, common)) for j in jobs]
     if a.photo:
-        ph = Image.open(a.photo).convert("RGB")
+        ph = Image.open(a.photo).convert("RGBA" if a.transparent else "RGB")
         ph = ph.resize((int(ph.size[0] * size[1] / ph.size[1]), size[1]), Image.LANCZOS)
         ims.insert(0, ph)
-    Wt = sum(im.size[0] for im in ims); Ht = max(im.size[1] for im in ims)
-    sheet = Image.new("RGB", (Wt, Ht), "white")
-    x = 0
-    for im in ims:
-        sheet.paste(im, (x, 0)); x += im.size[0]
+    per_row = a.cols if a.cols > 0 else len(ims)
+    rows = [ims[i:i + per_row] for i in range(0, len(ims), per_row)]
+    Wt = max(sum(im.size[0] for im in r) for r in rows)
+    Ht = sum(max(im.size[1] for im in r) for r in rows)
+    sheet = Image.new("RGBA", (Wt, Ht), (0, 0, 0, 0)) if a.transparent else Image.new("RGB", (Wt, Ht), "white")
+    y = 0
+    for r in rows:
+        x = 0
+        for im in r:
+            sheet.paste(im, (x, y)); x += im.size[0]      # RGBA onto RGBA replaces the pixels, so the alpha stays
+        y += max(im.size[1] for im in r)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     sheet.save(a.out)
     if cache_file:
