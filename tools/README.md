@@ -81,6 +81,30 @@ python tools/analyze_photos.py rectify projects/seoul_brick_cafe/photos/front.jp
 
 ---
 
+## 3-b. 사진 전용 프로젝트: 입면 정밀 분석 (`photo_facade_analyzer.py`)
+
+3D 단지 `.glb` 없이 **사진만** 있는 건물에서 도색 / 유리창 / 창살 / 루버창을 정량 판별하고 DSL 베이 열 목록을 제안합니다.
+
+```powershell
+# 1) 원근 보정 (정사영 입면 확보)
+python tools/analyze_photos.py rectify projects/x/photos/front.jpg --points "x,y;x,y;x,y;x,y" --out projects/x/refs/front.png --width 3000 --height 3000 --delight
+
+# 2) 입면 전체 분석: 층 피치/위상 자동 보정(층 수는 대략값이어도 ±18% 보정), 열 분할, 라벨링, 개구부 상·하단 높이
+python tools/photo_facade_analyzer.py analyze projects/x/refs/front.png --width-m 47.2 --floors 20 --x0-m -23.6 --crop 0.05,0.15,0.95,0.7 --out projects/x/refs/front_an
+
+# 3) 의심 열(REVIEW)은 근접 사진으로 단독 판정: 루버(슬랫 피치/규칙성) vs 유리(청색 반사, 멀리언/트랜섬) vs 도색
+python tools/photo_facade_analyzer.py probe projects/x/photos/bay03.jpg --px-per-m 120
+
+# 4) 빌드 후 렌더 정면을 같은 방식으로 분석해 사진과 열 단위로 대조 (불일치 시 exit 1)
+python tools/photo_facade_analyzer.py diff projects/x/refs/front_an/analysis.json projects/x/renders/front_an/analysis.json
+```
+
+- 출력: `analysis.json`(열별 `label`=glass/louver/dark_paint/ivory, `confidence`, `review`, `sill_m/head_m`, 슬랫 `blade_pitch_m`·`blade_autocorr`, `mullion_x_frac`, `transom_y_frac`, `floor_agreement`), `overlay.png`(층별 라벨 오버레이), `sheet_N.png`(열별 평균 패치+개별 층 패치 육안 검수 시트, 폭 <= 650px), `suggested_cols.py`(`_pl/_pr/_pb` 창간 도색 접미사, `louver`/`ac_left`/`ac_right`/`dark_win` 포함 DSL 열 제안).
+- 해상도 `px/m < 45`면 경고: 슬랫 피치(0.10~0.20m) 판별을 위해 개구부 근접 사진 + `probe` 사용.
+- `review=true`(루버 의심/신뢰도<0.6/층 간 일치도<0.6) 열은 **반드시** `sheet_N.png`를 육안 확인(토큰 절약: `flash` 서브에이전트에 시트 판독 위임)하고 `suggested_cols.py`를 수정한 뒤 빌드에 사용하세요.
+
+---
+
 ## 4. CS2 5종 PBR 텍스처 패킹/변환 (`cs2_textures.py`)
 
 ```powershell
