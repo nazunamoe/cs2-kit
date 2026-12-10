@@ -195,7 +195,18 @@ def generate_atlas(spec_path: Path, out_dir: Path) -> None:
     albedo[y0:y1, x0:x1][:, sh_rib] = [max(25, c - 20) for c in sl]
 
     paint_world_zone("bronze_frame", 12.0, 15.0, 1.20, 1.50, pal["bronze_frame"], 72, 0.0, 0.0, amp=0.8, met=215, ct=120, s_off=6)
-    paint_world_zone("spandrel", 12.0, 15.0, 1.20, 1.50, pal["spandrel"], 148, 1.20, 0.12, 0.032, 0.82, amp=1.0, met=55, s_off=7)
+    sp7 = pal["spandrel"]
+    b7 = paint_world_zone("spandrel", 12.0, 15.0, 1.20, 1.50, sp7, 92, 0.90, 0.0, 0.024, 0.86, amp=0.9, met=150, ct=75, s_off=7)
+    x0, y0, x1, y1 = b7
+    u0, v0, u1, v1 = UV_MAP["spandrel"]
+    mz7 = (((1.0 - (np.arange(y0, y1, dtype=np.float32) + 0.5) / sz) - v0) / (v1 - v0)) * 15.0
+    p7 = np.mod(mz7, 0.11) / 0.11
+    lip, slot = p7 >= 0.70, p7 < 0.28
+    albedo[y0:y1, x0:x1][lip, :] = [min(235, c + 36) for c in sp7]
+    albedo[y0:y1, x0:x1][slot, :] = (38, 40, 43)
+    height[y0:y1, x0:x1][lip, :] = 232
+    height[y0:y1, x0:x1][slot, :] = 42
+    roughness[y0:y1, x0:x1][slot, :] = 215
     paint_world_zone("champagne", 12.0, 15.0, 1.20, 1.50, pal["champagne"], 144, 1.20, 1.50, 0.024, 0.90, amp=1.1, met=65, ct=50, s_off=8)
     paint_world_zone("roof_paver", 12.0, 15.0, 1.20, 1.20, pal["roof_paver"], 208, 0.60, 0.60, 0.022, 0.88, amp=1.8, met=0, snow=0, s_off=9)
 
@@ -303,6 +314,37 @@ def build_blend(spec_path: Path, blend_out: Path) -> None:
         for a, b in zip(cuts[:-1], cuts[1:]):
             out.extend(_split_spans(a, b, max_s))
         return out
+
+    def add_tri(bm, uvl, p0, p1, p2, uv_r):
+        u0, v0, u1, v1 = uv_r
+        pts = (p0, p1, p2)
+        vs = [bm.verts.new(p) for p in pts]
+        try:
+            f = bm.faces.new(vs)
+        except ValueError:
+            return
+        pspec = PLANAR_UV_SPECS.get(uv_r)
+        if pspec is None:
+            for lp, uv in zip(f.loops, [(u0, v0), (u1, v0), (u0, v1)]):
+                lp[uvl].uv = uv
+            return
+        wm, hm, pw, ph = pspec
+        n = (p1 - p0).cross(p2 - p0)
+        ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        if az >= max(ax, ay):
+            ss, ts = [p.x for p in pts], [p.y for p in pts]
+        elif ay >= ax:
+            ss, ts = [p.x for p in pts], [p.z - h_1f for p in pts]
+        else:
+            ss, ts = [p.y for p in pts], [p.z - h_1f for p in pts]
+        s0 = math.floor(min(ss) / pw) * pw
+        t0 = math.floor(min(ts) / ph) * ph
+        du, dv = u1 - u0, v1 - v0
+        for lp, s, t in zip(f.loops, ss, ts):
+            lp[uvl].uv = (
+                u0 + min(max((s - s0) / wm, 0.0), 1.0) * du,
+                v0 + min(max((t - t0) / hm, 0.0), 1.0) * dv,
+            )
 
     def add_quad(bm, uvl, p0, p1, p2, p3, uv_r):
         u0, v0, u1, v1 = uv_r
@@ -436,52 +478,58 @@ def build_blend(spec_path: Path, blend_out: Path) -> None:
             else:
                 add_box(bm_m, uv_m, da0, da1, ha0, ha1, za0, za1, uvr, skip=sk)
 
+        paint_l = paint_r = False
+        if kind.endswith("_pb"):
+            paint_l = paint_r = True
+            kind = kind[:-3]
+        elif kind.endswith("_pl"):
+            paint_l = True
+            kind = kind[:-3]
+        elif kind.endswith("_pr"):
+            paint_r = True
+            kind = kind[:-3]
+
         if kind == "stagger":
             kind = "stair_hall"
 
         is_dark_wall = kind in ("dark_core", "dark_win", "dark_sq", "dark_vent", "refuge_dark", "solid_d")
         pier_uv = UV_MAP["podium"] if is_podium else (UV_MAP["dark_core"] if is_dark_wall else UV_MAP["ivory"])
+        paint_uv = UV_MAP["podium"] if is_podium else UV_MAP["dark_core"]
+        pz0, pz1 = z0 + 0.50, z1 - 0.45
+        outward_std = (axis == "Y" and sign < 0) or (axis == "X" and sign > 0)
         span = a1 - a0
         if kind in ("solid_w", "solid_d"):
             oq(a0, a1, pos, z0, z1, pier_uv)
             return
 
         if kind == "paint_pier":
-            if is_podium or span <= 0.12:
-                oq(a0, a1, pos, z0, z1, UV_MAP["podium"] if is_podium else UV_MAP["ivory"])
-                return
-            pa0, pa1, pz0, pz1 = a0 + 0.02, a1 - 0.02, z0 + 0.48, z1 - 0.44
-            if (axis == "Y" and sign < 0) or (axis == "X" and sign > 0):
-                add_quad(bm_m, uv_m, pt(a0, pos, z0),   pt(a1, pos, z0),   pt(pa1, pos, pz0), pt(pa0, pos, pz0), UV_MAP["ivory"])
-                add_quad(bm_m, uv_m, pt(pa0, pos, pz1), pt(pa1, pos, pz1), pt(a1, pos, z1),   pt(a0, pos, z1),   UV_MAP["ivory"])
-                add_quad(bm_m, uv_m, pt(a0, pos, z0),   pt(pa0, pos, pz0), pt(pa0, pos, pz1), pt(a0, pos, z1),   UV_MAP["ivory"])
-                add_quad(bm_m, uv_m, pt(pa1, pos, pz0), pt(a1, pos, z0),   pt(a1, pos, z1),   pt(pa1, pos, pz1), UV_MAP["ivory"])
-            else:
-                add_quad(bm_m, uv_m, pt(a1, pos, z0),   pt(a0, pos, z0),   pt(pa0, pos, pz0), pt(pa1, pos, pz0), UV_MAP["ivory"])
-                add_quad(bm_m, uv_m, pt(pa1, pos, pz1), pt(pa0, pos, pz1), pt(a0, pos, z1),   pt(a1, pos, z1),   UV_MAP["ivory"])
-                add_quad(bm_m, uv_m, pt(pa0, pos, pz0), pt(a0, pos, z0),   pt(a0, pos, z1),   pt(pa0, pos, pz1), UV_MAP["ivory"])
-                add_quad(bm_m, uv_m, pt(a1, pos, z0),   pt(pa1, pos, pz0), pt(pa1, pos, pz1), pt(a1, pos, z1),   UV_MAP["ivory"])
-            oq(pa0, pa1, pos, pz0, pz1, UV_MAP["dark_core"])
+            oq(a0, a1, pos, z0,  pz0, pier_uv)
+            oq(a0, a1, pos, pz0, pz1, paint_uv)
+            oq(a0, a1, pos, pz1, z1,  pier_uv)
             return
 
         mid_a = (a0 + a1) * 0.5
         ac_side = None
         if kind == "wide":
             w_half = min(1.68, max(0.95, (span - 0.84) * 0.5))
-            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, z0 + 0.48, z1 - 0.44, 0.28, (0.23, 0.77), "open_bars"
+            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, pz0, pz1, 0.28, (0.23, 0.77), "open_bars"
         elif kind == "med":
             w_half = min(0.91, max(0.55, (span - 0.80) * 0.5))
-            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, z0 + 0.52, z1 - 0.46, 0.24, (0.50,), "glass_transom"
+            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, pz0, pz1, 0.24, (0.50,), "glass_transom"
         elif kind == "tall_narrow":
             w_half = min(0.56, max(0.36, (span - 0.56) * 0.5))
-            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, z0 + 0.54, z1 - 0.46, 0.22, (0.50,), "glass_transom"
+            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, pz0, pz1, 0.22, (0.50,), "glass_transom"
+        elif kind == "louver":
+            w_half = min(0.65, max(0.40, (span - 0.64) * 0.5))
+            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, pz0, pz1, 0.24, (), "none"
+            ac_side = "full"
         elif kind in ("ac_left", "ac_right"):
-            w_half = min(1.28, max(0.75, (span - 0.72) * 0.5))
-            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, z0 + 0.52, z1 - 0.46, 0.26, (), "none"
+            w_half = min(1.32, max(0.78, (span - 0.68) * 0.5))
+            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, pz0, pz1, 0.26, (), "none"
             ac_side = "left" if kind == "ac_left" else "right"
         elif kind == "ac_wide":
             w_half = min(0.88, max(0.48, (span - 0.90) * 0.5))
-            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, z0 + 1.02, z1 - 0.86, 0.26, (), "none"
+            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, z0 + 0.96, z1 - 0.82, 0.26, (), "none"
             ac_side = "full"
         elif kind == "small_sq":
             w_half = min(0.48, span * 0.28)
@@ -491,17 +539,17 @@ def build_blend(spec_path: Path, blend_out: Path) -> None:
             wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, z0 + 0.34, z1 - 0.32, 0.68, (0.50,), "open_bars"
         elif kind in ("dark_core", "dark_win"):
             w_half = min(0.89, max(0.52, (span - 0.76) * 0.5))
-            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, z0 + 0.52, z1 - 0.46, 0.28, (0.50,), "glass_transom"
+            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, pz0, pz1, 0.28, (0.50,), "glass_transom"
         elif kind == "dark_sq":
             w_half = min(0.48, span * 0.26)
             wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, z0 + 0.96, z0 + 2.04, 0.24, (), "none"
         elif kind == "dark_vent":
-            w_half = min(0.62, span * 0.26)
-            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, z0 + 1.18, z0 + 1.96, 0.22, (), "none"
+            w_half = min(0.64, span * 0.28)
+            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, z0 + 1.08, z0 + 2.02, 0.24, (), "none"
             ac_side = "full"
         elif kind == "refuge_dark":
             w_half = min(1.35, max(0.55, (span - 0.72) * 0.5))
-            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, z0 + 0.52, z1 - 0.44, 0.72, (), "open_bars"
+            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, pz0, pz1, 0.72, (), "open_bars"
             ac_side = "full"
         elif kind == "stair_land":
             w_half = min(0.54, span * 0.27)
@@ -517,17 +565,36 @@ def build_blend(spec_path: Path, blend_out: Path) -> None:
             oq(a0, a1, pos, z0, z1, pier_uv)
             return
 
-        # 4-Trapezoid Manifold Picture-Frame Wall Surround (100% watertight across all adjacent bays & floors, ZERO T-junctions!)
-        if (axis == "Y" and sign < 0) or (axis == "X" and sign > 0):
+        if outward_std:
             add_quad(bm_m, uv_m, pt(a0, pos, z0),   pt(a1, pos, z0),   pt(wa1, pos, wz0), pt(wa0, pos, wz0), pier_uv)
             add_quad(bm_m, uv_m, pt(wa0, pos, wz1), pt(wa1, pos, wz1), pt(a1, pos, z1),   pt(a0, pos, z1),   pier_uv)
-            add_quad(bm_m, uv_m, pt(a0, pos, z0),   pt(wa0, pos, wz0), pt(wa0, pos, wz1), pt(a0, pos, z1),   pier_uv)
-            add_quad(bm_m, uv_m, pt(wa1, pos, wz0), pt(a1, pos, z0),   pt(a1, pos, z1),   pt(wa1, pos, wz1), pier_uv)
+            if paint_l:
+                add_tri(bm_m, uv_m,  pt(a0, pos, z0),  pt(wa0, pos, wz0), pt(a0, pos, pz0), pier_uv)
+                add_quad(bm_m, uv_m, pt(a0, pos, pz0), pt(wa0, pos, wz0), pt(wa0, pos, wz1), pt(a0, pos, pz1), paint_uv)
+                add_tri(bm_m, uv_m,  pt(a0, pos, pz1), pt(wa0, pos, wz1), pt(a0, pos, z1),  pier_uv)
+            else:
+                add_quad(bm_m, uv_m, pt(a0, pos, z0),  pt(wa0, pos, wz0), pt(wa0, pos, wz1), pt(a0, pos, z1),  pier_uv)
+            if paint_r:
+                add_tri(bm_m, uv_m,  pt(wa1, pos, wz0), pt(a1, pos, z0),  pt(a1, pos, pz0), pier_uv)
+                add_quad(bm_m, uv_m, pt(wa1, pos, wz0), pt(a1, pos, pz0), pt(a1, pos, pz1), pt(wa1, pos, wz1), paint_uv)
+                add_tri(bm_m, uv_m,  pt(wa1, pos, wz1), pt(a1, pos, pz1), pt(a1, pos, z1),  pier_uv)
+            else:
+                add_quad(bm_m, uv_m, pt(wa1, pos, wz0), pt(a1, pos, z0),  pt(a1, pos, z1),  pt(wa1, pos, wz1), pier_uv)
         else:
             add_quad(bm_m, uv_m, pt(a1, pos, z0),   pt(a0, pos, z0),   pt(wa0, pos, wz0), pt(wa1, pos, wz0), pier_uv)
             add_quad(bm_m, uv_m, pt(wa1, pos, wz1), pt(wa0, pos, wz1), pt(a0, pos, z1),   pt(a1, pos, z1),   pier_uv)
-            add_quad(bm_m, uv_m, pt(wa0, pos, wz0), pt(a0, pos, z0),   pt(a0, pos, z1),   pt(wa0, pos, wz1), pier_uv)
-            add_quad(bm_m, uv_m, pt(a1, pos, z0),   pt(wa1, pos, wz0), pt(wa1, pos, wz1), pt(a1, pos, z1),   pier_uv)
+            if paint_l:
+                add_tri(bm_m, uv_m,  pt(a0, pos, z0),  pt(a0, pos, pz0),  pt(wa0, pos, wz0), pier_uv)
+                add_quad(bm_m, uv_m, pt(wa0, pos, wz0), pt(a0, pos, pz0), pt(a0, pos, pz1),  pt(wa0, pos, wz1), paint_uv)
+                add_tri(bm_m, uv_m,  pt(a0, pos, pz1), pt(a0, pos, z1),   pt(wa0, pos, wz1), pier_uv)
+            else:
+                add_quad(bm_m, uv_m, pt(wa0, pos, wz0), pt(a0, pos, z0),  pt(a0, pos, z1),   pt(wa0, pos, wz1), pier_uv)
+            if paint_r:
+                add_tri(bm_m, uv_m,  pt(wa1, pos, wz0), pt(a1, pos, pz0), pt(a1, pos, z0),   pier_uv)
+                add_quad(bm_m, uv_m, pt(a1, pos, pz0), pt(wa1, pos, wz0), pt(wa1, pos, wz1), pt(a1, pos, pz1), paint_uv)
+                add_tri(bm_m, uv_m,  pt(wa1, pos, wz1), pt(a1, pos, z1),  pt(a1, pos, pz1),  pier_uv)
+            else:
+                add_quad(bm_m, uv_m, pt(a1, pos, z0),  pt(wa1, pos, wz0), pt(wa1, pos, wz1), pt(a1, pos, z1),   pier_uv)
 
         in_p = pos - sign * rec
         jamb_uv = (UV_MAP["podium"] if is_podium else UV_MAP["dark_core"]) if (kind in ("loggia", "refuge_dark") or is_dark_wall) else pier_uv
@@ -555,14 +622,24 @@ def build_blend(spec_path: Path, blend_out: Path) -> None:
 
         rc, rr = seed % 5, (seed // 5) % 5
         ruv = (rc * 0.2 + 0.01, rr * 0.2 + 0.01, (rc + 1) * 0.2 - 0.01, (rr + 1) * 0.2 - 0.01)
-        win_p, louv_p = in_p + sign * 0.026, in_p + sign * 0.032
-        l0, l1 = min(louv_p, fp_front), max(louv_p, fp_front)
+        win_p = in_p + sign * 0.026
+        b0, b1 = min(in_p + sign * 0.012, fp_front + sign * 0.012), max(in_p + sign * 0.012, fp_front + sign * 0.012)
+
+        def build_3d_louver_sash(la0: float, la1: float, lz0: float, lz1: float):
+            lw, lh = la1 - la0, lz1 - lz0
+            oq(la0, la1, in_p + sign * 0.016, lz0, lz1, UV_MAP["spandrel"])
+            if lw > 1.08:
+                mid_l = (la0 + la1) * 0.5
+                slim_bar(mid_l - 0.028, mid_l + 0.028, f0, f1, lz0, lz1, UV_MAP["bronze_frame"], horizontal=False)
+            n_blades = max(3, min(5, int(round(lh / 0.36))))
+            step_z = lh / (n_blades + 0.4)
+            for bi in range(n_blades):
+                bz = lz0 + step_z * (bi + 0.7)
+                if lz0 + 0.05 < bz < lz1 - 0.05:
+                    slim_bar(la0, la1, b0, b1, bz - 0.028, bz + 0.028, UV_MAP["spandrel"], horizontal=True)
+
         if ac_side == "full":
-            oq(ia0, ia1, louv_p, iz0, iz1, UV_MAP["spandrel"])
-            for frac_z in (0.26, 0.50, 0.74):
-                lz = iz0 + (iz1 - iz0) * frac_z
-                if iz0 + 0.06 < lz < iz1 - 0.06:
-                    slim_bar(ia0, ia1, l0, l1, lz - 0.024, lz + 0.024, UV_MAP["bronze_frame"], horizontal=True)
+            build_3d_louver_sash(ia0, ia1, iz0, iz1)
             if r_style == "open_bars":
                 rail_p = pos - sign * 0.14
                 r0, r1 = min(rail_p - 0.022, rail_p + 0.022), max(rail_p - 0.022, rail_p + 0.022)
@@ -570,16 +647,16 @@ def build_blend(spec_path: Path, blend_out: Path) -> None:
                     slim_bar(wa0, wa1, r0, r1, rz - 0.024, rz + 0.024, UV_MAP["bronze_frame"], horizontal=True)
             return
         elif ac_side in ("left", "right"):
-            split_a = ia0 + (ia1 - ia0) * (0.36 if ac_side == "left" else 0.64)
+            split_a = ia0 + (ia1 - ia0) * (0.38 if ac_side == "left" else 0.62)
             slim_bar(split_a - 0.04, split_a + 0.04, f0, f1, iz0, iz1, UV_MAP["bronze_frame"], horizontal=False)
             la0, la1 = (ia0, split_a - 0.04) if ac_side == "left" else (split_a + 0.04, ia1)
             ga0, ga1 = (split_a + 0.04, ia1) if ac_side == "left" else (ia0, split_a - 0.04)
-            oq(la0, la1, louv_p, iz0, iz1, UV_MAP["spandrel"])
-            for frac_z in (0.26, 0.50, 0.74):
-                lz = iz0 + (iz1 - iz0) * frac_z
-                slim_bar(la0, la1, l0, l1, lz - 0.024, lz + 0.024, UV_MAP["bronze_frame"], horizontal=True)
+            build_3d_louver_sash(la0, la1, iz0, iz1)
             tz = iz0 + (iz1 - iz0) * 0.34
             slim_bar(ga0, ga1, f0, f1, tz - 0.030, tz + 0.030, UV_MAP["bronze_frame"], horizontal=True)
+            if (ga1 - ga0) > 1.15:
+                gmx = ga0 + (ga1 - ga0) * 0.50
+                slim_bar(gmx - 0.028, gmx + 0.028, f0, f1, tz + 0.030, iz1, UV_MAP["bronze_frame"], horizontal=False)
             oq(ga0, ga1, win_p, iz0, iz1, ruv, bm_w, uv_w)
             return
 
