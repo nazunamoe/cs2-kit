@@ -31,7 +31,7 @@ Create `photo_refs.json` when images can be inspected. An existing but empty ref
 
 ## 3. Build loop
 
-Use one semantic change per iteration and the smallest useful gate. Add `--brief` for a minimal model-facing result.
+Iterate with `quick` plus a render beside the photo of the same view; run `final` once, before the report (not after every edit: it builds FBX, LOD and the strict gate and needs a recorded review). Add `--brief` for a minimal model-facing result.
 
 ```bash
 python tools/agent.py cycle --project <project> --generator <name>_cs2.py --mode quick --label mass --brief --json
@@ -39,9 +39,9 @@ python tools/agent.py cycle --project <project> --generator <name>_cs2.py --mode
 python tools/agent.py cycle --project <project> --generator <name>_cs2.py --mode final --label final --brief --json
 ```
 
-- `quick`: normal Python, OBJ, geometry/spec checks. Use for syntax and geometry-error retries.
-- `visual`: OBJ, preview, and photo checks when refs exist.
-- `final`: Blender FBX/.blend, preview, shared photo/tile analysis, full LOD, and strict gate.
+- `quick`: normal Python, OBJ, geometry/spec checks. The default after every change; follow it with `render.py ... --photo <same view>`.
+- `visual`: OBJ, preview, and photo checks when refs exist. Optional checkpoint when `photo_refs.json` exists.
+- `final`: Blender FBX/.blend, preview, shared photo/tile analysis, full LOD, and strict gate. Once per finished request.
 
 Add `--jsonl work/gates.jsonl` to append one record per run (time, mode, label, status, checks, hashes, gate path). The history survives state resets and makes failure patterns greppable:
 
@@ -70,7 +70,7 @@ After visual/final, run the exact review command returned in `next_action`. It i
 python tools/agent.py review --project <project> --status PASS --note "reviewed current images" --artifact previews/<asset>.png --artifact previews/photo_check/facade_front.png --json
 ```
 
-Use `--status FAIL` when images disagree. If image input is unavailable, use `--status NEEDS_HUMAN_REVIEW`; do not claim PASS. Changing the generator or rendering a new preview resets the review. Review records artifact paths and hashes.
+Use `--status FAIL` when images disagree. Use `--status NEEDS_HUMAN_REVIEW` with a note when a face was compared only by eye (no same-camera photo comparison) or image input is unavailable; do not claim PASS. A NEEDS_HUMAN_REVIEW with a note and artifacts is an acceptable end state: report it first, and the Stop hook does not block it. Changing the generator or rendering a new preview resets the review. Review records artifact paths and hashes.
 
 A final strict run requires Blender, FBX, executed photo/tile checks when refs exist, LOD, and visual review. Tile scores are advisory; execution failures and explicit photo mismatches are not.
 
@@ -94,7 +94,7 @@ Begin before editing. Use the current asset from the last gate or pass `--asset`
 python tools/agent.py fix --project <project> --generator <name>_cs2.py --request "change only entrance railing" --box=x0,x1,y0,y1,z0,z1 --json
 ```
 
-Edit only the requested scope, then run the exact returned `--finish` command. This runs final and `compare.py diff`. A mesh change outside `--box` fails the fix. If the current build fails or produces another asset, compare is `NOT_CHECKED`; stale output is never used as a successful diff. Inspect the returned artifacts and record review before final PASS.
+Edit only the requested scope, iterate with `quick` and renders, then run the exact returned `--finish` command once. This runs final and `compare.py diff`. A mesh change outside `--box` fails the fix. If the current build fails or produces another asset, compare is `NOT_CHECKED`; stale output is never used as a successful diff. Inspect the returned artifacts and record review before final PASS.
 
 ## 7. Final report
 

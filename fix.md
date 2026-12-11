@@ -6,7 +6,7 @@ Originally written on `deepseek-work`; items 1-8 were cherry-picked to
 ## 1-3
 - mesh-hash FBX/LOD cache: `tools/cycle.py`
 - LOD hole coordinates + margin warning: `tools/qa/lod_check.py`, `tools/qa/lod_check_bl.py`
-- face map + corner-view warning: `tools/face_map.py`
+- face map + corner-view warning: `tools/_attic/face_map.py`
 
 ## 4. CPU backface pre-check
 - Tool: `tools/backface_check.py`
@@ -19,7 +19,7 @@ Originally written on `deepseek-work`; items 1-8 were cherry-picked to
   final authority. Use `--res 256` for a closer look.
 
 ## 5. Vision wall-crop batch
-- Tool: `tools/vision_batch.py`
+- Tool: `tools/_attic/vision_batch.py`
 - Modes:
   - `--refs photo_refs.json` -> one crop per facade ref (bounding box of corners)
   - `--photo ... --wall-box wall_id=x0,y0,x1,y1` -> explicit wall crops

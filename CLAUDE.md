@@ -18,7 +18,7 @@
 ## Claude Code에서만 적용하는 규칙
 
 - 파일은 Read/Write/Edit 도구로 다룬다. PowerShell here-string은 편집 도구가 없거나 반복 실패할 때만 `docs/agent/POWERSHELL.md`를 참고한다.
-- 의미상 한 변경 단위면 편집 줄 수를 제한하지 않는다. 각 단계 후에는 `docs/agent/WORKFLOW.md`의 quick/visual/final gate를 선택한다.
+- 의미상 한 변경 단위면 편집 줄 수를 제한하지 않는다. 고치는 동안은 quick + 사진 옆 렌더만 돌리고, final 은 보고 직전에 한 번 돌린다.
 - 사진은 Read로 직접 본다. 다만 모든 원본과 3x3 확대를 기본으로 읽지 않는다. `agent.py photos`의 연락판 페이지 → 대표 사진 → 불확실한 영역 확대 순서로 좁힌다.
 - 사용자가 만든 `photo_refs.json`은 수정하지 않는다. 새로 만들 때는 대표 사진의 모서리를 읽고 visual 비교 시트로 정합을 확인한다.
 - 자동 수치와 눈으로 본 결과가 다륩면 근거를 기록한다. 숫자가 맞아도 저층부 높이, 코어 위치, 발코니 깊이, 색 띠, 크라운이 다륩면 수정한다.
@@ -31,12 +31,12 @@
 - `/resume`: 저장된 상태와 `next_action`부터 재개
 - `/photo-refs`: 연락판과 대표 사진으로 사진 좌표 생성·검증
 - `/photo-observe`: 벽 사진 한 장을 확대·체크리스트로 읽고 교차 확인 후 `agent.py observe`로 기록
-- `/fix <요청>`: 스냅샷 → 범위 수정 → final gate → outside-scope 비교 → 이미지 review
+- `/fix <요청>`: 스냅샷 → 범위 수정(quick 반복) → `--finish` 한 번(final + outside-scope 비교) → 이미지 review
 
 스킬은 공통 `tools/agent.py`를 호출한다. 스킬에 별도 검사기나 긴 모델링 규칙을 복사하지 않는다. 도구의 상세 명령은 `TOOLS_CLAUDE.md`를 필요할 때 읽는다.
 
 ## 완료 조건
 
-최종 보고 전 `agent.py cycle --mode final`과 이미지 `agent.py review`까지 PASS여야 한다. 사진이 없으면 `NOT_APPLICABLE`와 없는 사진 비교를 구분하고, Blender나 LOD가 없으면 INCOMPLETE로 보고한다.
+최종 보고 전 `agent.py cycle --mode final`을 한 번 돌리고 그 그림을 직접 본 뒤 `agent.py review`로 기록한다. 같은 카메라 사진 비교가 된 면은 PASS, 눈으로만 본 면은 `NEEDS_HUMAN_REVIEW`(근거 노트와 그림 경로 포함)로 기록하고 보고 맨 앞에 쓴다. 이것도 정상 종료다. Blender나 LOD가 없으면 INCOMPLETE로 보고한다.
 
-버전 관리된 Stop hook은 final/fix 단계에서 PASS가 아닌 채 종료하면 저장된 `next_action`을 알려 준다. 훅 대신 로그를 다시 읽지 말고 `work/agent_state.json`을 확인한다.
+Stop hook은 final/fix 단계에서 FAIL·미검사가 남은 채 끝내려 할 때만 막는다(근거를 남긴 NEEDS_HUMAN_REVIEW 는 막지 않는다). 훅 대신 로그를 다시 읽지 말고 `work/agent_state.json`을 확인한다.

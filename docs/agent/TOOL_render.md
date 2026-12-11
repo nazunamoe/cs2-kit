@@ -5,9 +5,9 @@
 
 ```text
 usage: render.py [-h] -o OUT [--views VIEWS] [--cols COLS] [--size SIZE]
-                 [--zoom ZOOM] [--box BOX] [--photo PHOTO]
+                 [--zoom ZOOM] [--box BOX] [--gbox GBOX] [--photo PHOTO]
                  [--mode {color,normal,ctrl,emissive}] [--night] [--nolabel]
-                 [--no-cache] [--transparent]
+                 [--no-cache] [--lods] [--transparent]
                  path
 
 positional arguments:
@@ -23,12 +23,16 @@ options:
                         --views is omitted, else 0
   --size SIZE           size of one view, WIDTHxHEIGHT
   --zoom ZOOM
-  --box BOX
+  --box BOX             x0,x1,y0,y1,z0,z1 in exported coordinates (after the
+                        pivot move)
+  --gbox GBOX           x0,x1,y0,y1,z0,z1 in generator coordinates (the
+                        numbers in the generator and check.py examples)
   --photo PHOTO
   --mode {color,normal,ctrl,emissive}
   --night
   --nolabel
   --no-cache
+  --lods                each view three times: main, LOD1, LOD2 (same camera)
   --transparent         RGBA PNG with a transparent background (building
                         silhouette); the label is dropped
 ```

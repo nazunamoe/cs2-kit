@@ -800,8 +800,11 @@ def review(args):
     state["current_stage"] = f"review:{gate['status']}"
     if review_status == "PARTIAL":
         state["next_action"] = {"command": review_command(gate, bool(args.asset)), "reason": "review all required current artifacts"}
+    elif review_status == "NEEDS_HUMAN_REVIEW" and args.note and artifacts:
+        state["next_action"] = {"command": None, "reason": "recorded as NEEDS_HUMAN_REVIEW with a note and the reviewed images: put it first in the report. "
+                                "A same-camera photo comparison or the user's confirmation can later turn it into PASS"}
     elif review_status == "NEEDS_HUMAN_REVIEW":
-        state["next_action"] = {"command": None, "reason": "recorded as NEEDS_HUMAN_REVIEW: inspect the current artifacts, then record PASS or FAIL with agent.py review (if you can view images, do it now instead of leaving this)"}
+        state["next_action"] = {"command": None, "reason": "recorded as NEEDS_HUMAN_REVIEW without a note or images: open the current artifacts and record the review again with --note and --artifact"}
     else:
         state["next_action"] = next_for(gate["status"], gate.get("generator", ""), gate.get("mode", "quick"))
     save_state(state)
