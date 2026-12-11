@@ -678,6 +678,42 @@ def build_blend(spec_path: Path, blend_out: Path) -> None:
 
         oq(ia0, ia1, win_p, iz0, iz1, ruv, bm_w, uv_w)
 
+    def add_solar_array(x0: float, x1: float, y0: float, y1: float, z_deck: float, tilt_deg: float = 22.0):
+        w, d = x1 - x0, y1 - y0
+        if w < 1.0 or d < 1.0:
+            return
+        n_rows = max(2, min(4, int(round(d / 1.95))))
+        row_gap = 0.38
+        row_d = max(0.85, (d - row_gap * (n_rows - 1)) / n_rows)
+        n_cols = max(2, min(5, int(round(w / 1.35))))
+        col_gap = 0.08
+        mod_w = (w - col_gap * (n_cols - 1)) / n_cols
+        z_lo = z_deck + 0.24
+        z_hi = z_lo + row_d * math.tan(math.radians(tilt_deg))
+        thick = 0.07
+        for r in range(n_rows):
+            ry0 = y0 + r * (row_d + row_gap)
+            ry1 = ry0 + row_d
+            n_legs = max(2, min(4, n_cols))
+            for li in range(n_legs):
+                lx = x0 + 0.18 + (w - 0.36) * (li / (n_legs - 1))
+                add_box(bm_m, uv_m, lx - 0.045, lx + 0.045, ry0 + 0.10, ry0 + 0.19, z_deck, z_lo, UV_MAP["silver_vent"])
+                add_box(bm_m, uv_m, lx - 0.045, lx + 0.045, ry1 - 0.19, ry1 - 0.10, z_deck, z_hi, UV_MAP["silver_vent"])
+            add_box(bm_m, uv_m, x0 + 0.06, x1 - 0.06, ry0 + 0.11, ry0 + 0.18, z_lo - 0.05, z_lo, UV_MAP["silver_vent"])
+            add_box(bm_m, uv_m, x0 + 0.06, x1 - 0.06, ry1 - 0.18, ry1 - 0.11, z_hi - 0.05, z_hi, UV_MAP["silver_vent"])
+            for c in range(n_cols):
+                mx0 = x0 + c * (mod_w + col_gap)
+                mx1 = mx0 + mod_w
+                b00, b10, b11, b01 = Vector((mx0, ry0, z_lo)), Vector((mx1, ry0, z_lo)), Vector((mx1, ry1, z_hi)), Vector((mx0, ry1, z_hi))
+                t00, t10, t11, t01 = Vector((mx0, ry0, z_lo + thick)), Vector((mx1, ry0, z_lo + thick)), Vector((mx1, ry1, z_hi + thick)), Vector((mx0, ry1, z_hi + thick))
+                add_quad(bm_m, uv_m, t00, t10, t11, t01, UV_MAP["solar"])
+                add_quad(bm_m, uv_m, b01, b11, b10, b00, UV_MAP["silver_vent"])
+                add_quad(bm_m, uv_m, b00, b10, t10, t00, UV_MAP["silver_vent"])
+                add_quad(bm_m, uv_m, b11, b01, t01, t11, UV_MAP["silver_vent"])
+                add_quad(bm_m, uv_m, b01, b00, t00, t01, UV_MAP["silver_vent"])
+                add_quad(bm_m, uv_m, b10, b11, t11, t10, UV_MAP["silver_vent"])
+        add_box(bm_m, uv_m, x0 - 0.55, x0 - 0.12, y0 + 0.20, y0 + 0.68, z_deck, z_deck + 0.78, UV_MAP["silver_vent"])
+
     z_pod = floor_top(podium_floors)
     z_beam = float(vert.get("z_piloti_beam", h_1f - 0.88))
     lobby_cores = [(float(c["x0"]), float(c["x1"]), float(c["y0"]), float(c["y1"])) for c in spec.get("lobby_cores", [])]
@@ -838,7 +874,7 @@ def build_blend(spec_path: Path, blend_out: Path) -> None:
         add_box(bm_m, uv_m, x0, x1, y0, y1, zb, zt, mat, fuv={"top": UV_MAP["roof_paver"]})
         if ph.get("solar", True):
             ins = float(ph.get("solar_inset", 0.65))
-            add_box(bm_m, uv_m, x0 + ins, x1 - ins, y0 + ins, y1 - ins, zt, zt + 0.55, UV_MAP["solar"])
+            add_solar_array(x0 + ins, x1 - ins, y0 + ins, y1 - ins, zt)
         for bm_l, uv_l in ((bm_l1, uv_l1), (bm_l2, uv_l2)):
             add_box(bm_l, uv_l, x0, x1, y0, y1, zb, zt, mat, fuv={"top": UV_MAP["solar"] if ph.get("solar", True) else UV_MAP["roof_paver"]})
 
