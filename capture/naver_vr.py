@@ -211,7 +211,9 @@ def close_modal(pg):
 
 
 def header_dong(pg):
-    return pg.evaluate("() => { const e = document.querySelector('[class*=TourViewerHeader] [class*=detai]'); return e ? e.innerText.trim() : ''; }")
+    return pg.evaluate("() => { const e = document.querySelector('[class*=detail-text]')"
+                       " || document.querySelector('[class*=TourViewerHeader] [class*=detai]');"
+                       " return e ? e.innerText.trim() : ''; }")
 
 
 def focus_dong(pg, q):
