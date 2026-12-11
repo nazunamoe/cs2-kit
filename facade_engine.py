@@ -370,10 +370,6 @@ def walls_of(xs, ys, H):
     return out
 
 
-LOD1_MIN_FRAME = 0.15        # frame members at least this wide are painted on LOD1 too (was 0.6: 0.4 m piers vanished)
-LOD1_NO_PAINT = ("dsill",)    # zone paints kept main-only (light sill panels, low contrast); dict(main_only=True) per paint
-
-
 def roofs_of(xs, ys, H):
     """roof caps merged into rectangles: (x0, x1, y0, y1, z)"""
     rects = []
@@ -632,8 +628,9 @@ def _zone_wins(zone, lst, f0, f1, step, lv, z0, z1, a0, a1, T, blk, kinds):
             hz0, hz1 = lv[k] + s0, lv[k] + s1
             if k == 0:                         # lobby floor: same openings, raised to the 1F top
                 hz0, hz1 = hz0 + T["gf"] - T["fh"], hz1 + T["gf"] - T["fh"]
-            if not (isinstance(kind, str) and kind.startswith("D")) and any(b0 < q[1] and b1 > q[0] and hz0 < q[3] and hz1 > q[2] for q in blk):
-                continue                               # doors belong inside entrance frames
+            passage = isinstance(kind, tuple) and len(kind) > 3 and kind[2] == "open"
+            if not (passage or (isinstance(kind, str) and kind.startswith("D"))) and any(b0 < q[1] and b1 > q[0] and hz0 < q[3] and hz1 > q[2] for q in blk):
+                continue                               # doors and entrance passages belong inside entrance frames
             if hz0 >= z0 + 0.05 and hz1 <= z1 - 0.05:
                 out.append((b0, b1, hz0, hz1, k, kind))
     return out
@@ -707,7 +704,9 @@ def glass(wins, w, b0, b1, c0, c1, floor, unit, depth):
 
 
 def is_open(h):
-    """hole kind (sill, head, "open"): an opening into an empty (non-housing) space - no glass, deep dark recess"""
+    """hole kind (sill, head, "open"[, depth, material, through]): an opening into an empty (non-housing) space - no
+    glass, deep dark recess. Optional: depth in m (default 1.5; 0 = just the hole, e.g. the far end of a passage),
+    material of the recess faces, through=True leaves the far end open (pilotis passage)."""
     return len(h) > 5 and isinstance(h[5], tuple) and len(h[5]) > 2 and h[5][2] == "open"
 
 
@@ -2126,6 +2125,10 @@ def cream_split(T, pieces):
     return out
 
 
+LOD1_MIN_FRAME = 0.15        # frame members at least this wide are painted on LOD1 too (was 0.6: 0.4 m piers vanished)
+LOD1_NO_PAINT = ("dsill",)    # zone paints kept main-only (light sill panels, low contrast); dict(main_only=True) per paint
+
+
 def build_wframe(main, lod1, w, a0, a1, z0, z1, lv, WFs):
     """white frame members proud of a wall piece (this complex: white grid / bands / staggered S frames on grey panels).
     WFs = list of dict(r=[(a0, a1, dz0, dz1[, out])], f=(first, last floor), p=period floors, out=0.15, mat="fin",
@@ -2336,8 +2339,12 @@ def build_part(A, T, unit0=0):
                 punched(main, w, a0, a1, z0, z1, holes, mat_at, [base_top])
             for h in holes:
                 if is_open(h):                       # empty space behind: deep recess, dark inside, no window
-                    reveal(main, w, h, "char", depth=1.5)
-                    main.rect(K.face_pts(w["axis"], w["c"] - w["s"] * 1.5, w["s"], h[0], h[1], h[2], h[3]), "char")
+                    opt = h[5][3:]
+                    od = opt[0] if len(opt) > 0 else 1.5
+                    if od > 0:
+                        reveal(main, w, h, opt[1] if len(opt) > 1 else "char", depth=od)
+                        if not (len(opt) > 2 and opt[2]):
+                            main.rect(K.face_pts(w["axis"], w["c"] - w["s"] * od, w["s"], h[0], h[1], h[2], h[3]), "char")
                     continue
                 if h[5] == "slot":
                     reveal(main, w, h, "frame", depth=0.2)
@@ -2371,6 +2378,9 @@ def build_part(A, T, unit0=0):
                     # building through the alpha pickets and the 3 cm gap above the handrail
                     main.rect(K.face_pts(w["axis"], w["c"] - w["s"] * dep, w["s"], h[0], h[1], h[2], h[2] + hr + 0.1), "char")
                     main.rect(K.face_pts(w["axis"], w["c"] - w["s"] * o_, w["s"], h[0] + 0.02, h[1] - 0.02, zr0 + 0.06, zr0 + hr), "srail")
+                    # LOD1 shows the same dark backing + picket plane (else the light "frame" backing makes the opening look small)
+                    lod1.rect(K.face_pts(w["axis"], w["c"] - w["s"] * dep, w["s"], h[0], h[1], h[2], h[2] + hr + 0.1), "char")
+                    lod1.rect(K.face_pts(w["axis"], w["c"] - w["s"] * o_, w["s"], h[0] + 0.02, h[1] - 0.02, zr0 + 0.06, zr0 + hr), "srail")
                     for zz0, zz1 in ((zr0, zr0 + 0.06), (zr0 + hr, zr0 + hr + 0.05)):
                         K.axbox(main, w["axis"], w["c"] - w["s"] * (o_ + 0.03), w["s"], h[0] + 0.01, h[1] - 0.01, 0.0, 0.05, zz0, zz1, "srailbar")
                 if zone.get("ltrim") and h[3] - h[2] > 0.6:

@@ -6,7 +6,8 @@ render.py — Blender 없이 미리보기 PNG (numpy 래스터라이저, 정사�
   python tools/render.py output/<asset> -o previews/a.png                       기본 8방향, 4x2 (한 바퀴: 정면·사선·옆·사선·후면·사선·옆·사선)
   python tools/render.py output/<asset> -o p.png --views front,iso,top,lod1,lod2
   python tools/render.py output/<asset> -o p.png --views front --zoom 3,0.5,0.1  3배 확대, 가로 50%·높이 10% 지점 중심
-  python tools/render.py output/<asset> -o p.png --views yaw30:pitch5 --box=-10,10,-5,3,0,8   일부만 (x0,x1,y0,y1,z0,z1 m)
+  python tools/render.py output/<asset> -o p.png --views yaw30:pitch5 --box=-10,10,-5,3,0,8   일부만 (x0,x1,y0,y1,z0,z1 m, 내보낸 좌표 = 피벗 이동 후)
+  python tools/render.py output/<asset> -o p.png --views yaw30:pitch5 --gbox=-10,10,-5,3,0,8  일부만, 생성기 좌표 (생성기 코드·check 예시와 같은 숫자)
   python tools/render.py output/<asset> -o p.png --views front --photo refs/a.jpg  사진과 나란히 (같은 높이)
   python tools/render.py output/<asset> -o p.png --views atlas                    아틀라스(BaseColor) 칸 이름 표시
 
@@ -383,7 +384,7 @@ RENDER_CACHE_VERSION = 4
 def render_cache_key(args):
     """Hash render inputs; texture-only changes invalidate, identical rerenders hit."""
     h = hashlib.sha256()
-    for value in (str(RENDER_CACHE_VERSION), args.views, str(getattr(args, "lods", False)), str(args.cols), args.size, args.zoom or "", args.box or "", args.mode,
+    for value in (str(RENDER_CACHE_VERSION), args.views, str(getattr(args, "lods", False)), str(args.cols), args.size, args.zoom or "", args.box or "", getattr(args, "gbox", None) or "", args.mode,
                   str(args.night), str(args.nolabel), str(args.transparent), os.path.abspath(args.path)):
         h.update(value.encode("utf-8"))
     path = os.path.abspath(args.path)
@@ -397,6 +398,36 @@ def render_cache_key(args):
     return h.hexdigest()
 
 
+def _parse_box(text, flag):
+    try:
+        box = tuple(float(t) for t in text.split(","))
+    except ValueError:
+        box = ()
+    if len(box) != 6 or box[0] >= box[1] or box[2] >= box[3] or box[4] >= box[5]:
+        raise SystemExit(f"{flag} expects x0,x1,y0,y1,z0,z1 with each min < max (write {flag}=-10,10,... for negatives)")
+    return box
+
+
+def _box_report(M, box, shift):
+    """Say what the box keeps, so a crop is not mistaken for missing geometry (a box written in generator
+    numbers but read as exported coordinates cuts the wrong part of the building)."""
+    main = M.get("main")
+    if main is None or not main.faces:
+        return
+    C = np.array([main.verts[f].mean(0) for f in main.faces])
+    inside = ((C[:, 0] >= box[0]) & (C[:, 0] <= box[1]) & (C[:, 1] >= box[2]) & (C[:, 1] <= box[3]) &
+              (C[:, 2] >= box[4]) & (C[:, 2] <= box[5]))
+    lo, hi = main.verts.min(0), main.verts.max(0)
+    gen = (box[0] - shift[0], box[1] - shift[0], box[2] - shift[1], box[3] - shift[1], box[4], box[5])
+    print("[render] box exported %s = generator %s; keeps %d of %d main faces; model exported x[%.1f,%.1f] y[%.1f,%.1f] z[%.1f,%.1f]"
+          % (",".join("%g" % round(v, 2) for v in box), ",".join("%g" % round(v, 2) for v in gen),
+             int(inside.sum()), len(C), lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))
+    if not inside.any():
+        print("[render][WARN] the box keeps no main face - wrong coordinate system? --box is exported, --gbox is generator")
+    elif abs(shift[0]) > 0.05 or abs(shift[1]) > 0.05:
+        print("[render][NOTE] faces outside the box are not drawn: a cut-off part is the crop, not missing geometry")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("path")
@@ -405,7 +436,8 @@ def main():
     ap.add_argument("--cols", type=int, help="views per row, 0 = all in one row; default: %d when --views is omitted, else 0" % PREVIEW_COLS)
     ap.add_argument("--size", default="900x700", help="size of one view, WIDTHxHEIGHT")
     ap.add_argument("--zoom")
-    ap.add_argument("--box")
+    ap.add_argument("--box", help="x0,x1,y0,y1,z0,z1 in exported coordinates (after the pivot move)")
+    ap.add_argument("--gbox", help="x0,x1,y0,y1,z0,z1 in generator coordinates (the numbers in the generator and check.py examples)")
     ap.add_argument("--photo")
     ap.add_argument("--mode", default="color", choices=["color", "normal", "ctrl", "emissive"])
     ap.add_argument("--night", action="store_true")
@@ -440,7 +472,14 @@ def main():
     except ValueError:
         raise SystemExit(f"--size must be WIDTHxHEIGHT in pixels, e.g. 900x700 (got '{a.size}')")
     zoom = tuple(float(s) for s in a.zoom.split(",")) if a.zoom else None
-    box = tuple(float(s) for s in a.box.split(",")) if a.box else None
+    box = _parse_box(a.box or a.gbox, "--gbox" if a.gbox else "--box") if (a.box or a.gbox) else None
+    if a.box and a.gbox:
+        raise SystemExit("give --box (exported coordinates) or --gbox (generator coordinates), not both")
+    if box:
+        shift = (man or {}).get("pivot_shift") or [0.0, 0.0]
+        if a.gbox:                                     # exported = generator + pivot_shift (export_asset moved the pivot)
+            box = (box[0] + shift[0], box[1] + shift[0], box[2] + shift[1], box[3] + shift[1], box[4], box[5])
+        _box_report(M, box, shift)
     jobs = []
     for v in a.views.split(","):
         v = v.strip()

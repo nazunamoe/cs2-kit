@@ -70,10 +70,13 @@ def model_crop(meshes, tex, yaw, pitch, size=2200, box=None):
 
 def _load_or_render(path, folder, meshes, tex, yaw, pitch, size, box):
     if os.path.isfile(path):
-        os.utime(path, None)
-        im = Image.open(path).convert("RGB")
-        im.load()
-        return im
+        try:
+            os.utime(path, None)
+            im = Image.open(path).convert("RGB")
+            im.load()
+            return im
+        except (OSError, ValueError):       # pruned or half-written by another process: render again
+            pass
     im = render([(meshes.get("main"), "s"), (meshes.get("win"), "window"), (meshes.get("gls"), "glass")],
                 tex, yaw, pitch, (size, size), label=False, box=box)
     a = np.asarray(im, np.float32) / 255.0
@@ -85,10 +88,29 @@ def _load_or_render(path, folder, meshes, tex, yaw, pitch, size, box):
     tmp = path + f".{os.getpid()}.{threading.get_ident()}.tmp.png"
     im.save(tmp, compress_level=1)
     os.replace(tmp, path)
-    cached = sorted(glob.glob(os.path.join(folder, "*.png")), key=os.path.getmtime, reverse=True)
-    for old in cached[64:]:
+    _prune(folder)
+    return im
+
+
+def _prune(folder, keep=64, grace=120.0):
+    """Drop the oldest finished views. Never touches in-flight `.tmp.png` files or anything younger than `grace` seconds
+    (another thread/process may be about to open it), and tolerates files that vanish while listing."""
+    import time
+    now = time.time()
+    entries = []
+    for name in os.listdir(folder):
+        if not name.endswith(".png") or name.endswith(".tmp.png"):
+            continue
+        full = os.path.join(folder, name)
         try:
-            os.remove(old)
+            entries.append((os.path.getmtime(full), full))
+        except OSError:
+            continue
+    entries.sort(reverse=True)
+    for mtime, full in entries[keep:]:
+        if now - mtime < grace:
+            continue
+        try:
+            os.remove(full)
         except OSError:
             pass
-    return im

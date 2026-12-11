@@ -55,6 +55,77 @@ SUFFIX = {"main": "", "win": "_Win", "gls": "_Gls", "lod1": "_LOD1", "lod1_win":
 
 
 # =============================================================================
+# 요소 기록 (보고한 디테일이 실제로 만들어졌는지)
+# =============================================================================
+import contextlib as _contextlib
+import weakref as _weakref
+
+_LIVE_BUILDERS = _weakref.WeakSet()       # 살아 있는 MeshBuilder / WindowSet (feature() 가 앞뒤 면 수를 비교)
+_LIVE_WINSETS = _weakref.WeakSet()
+FEATURES = {}                             # 이름 -> {"faces", "windows", "area", "min_faces", "min_area"}; export_asset 이 manifest 에 쓰고 비움
+
+
+def _face_area(verts, face):
+    """Quad: half the cross product of the diagonals; triangle: half the cross product of two edges."""
+    p = [verts[i] for i in face]
+    if len(p) > 3:
+        a = [p[2][k] - p[0][k] for k in range(3)]
+        b = [p[3][k] - p[1][k] for k in range(3)]
+    else:
+        a = [p[1][k] - p[0][k] for k in range(3)]
+        b = [p[2][k] - p[0][k] for k in range(3)]
+    c = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+    return 0.5 * (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]) ** 0.5
+
+
+def _start(snapshot, obj):
+    """Count recorded before the block, 0 for an object created inside it (ids can be reused)."""
+    rec = snapshot.get(id(obj))
+    return rec[1] if rec and rec[0] is obj else 0
+
+
+@_contextlib.contextmanager
+def feature(name, min_faces=1, min_area=0.0):
+    """Record what one named detail actually built: `with K.feature("pilasters"): ...`.
+
+    Faces and windows added to any MeshBuilder/WindowSet inside the block are counted (same name adds up
+    across calls, e.g. per tower). export_asset writes the counts to manifest.json "features" and
+    check.py FAILs a feature below min_faces faces or min_area m2 (FEATURE_EMPTY): a detail that a
+    condition silently skipped (e.g. "only when the gap > 1.6 m") can no longer be reported as built.
+    Faces of a temporary builder later merged into another are counted twice; the count proves
+    existence, not an exact size."""
+    before = {id(mb): (mb, len(mb.faces)) for mb in list(_LIVE_BUILDERS)}
+    wins = {id(ws): (ws, len(ws.items)) for ws in list(_LIVE_WINSETS)}
+    try:
+        yield
+    finally:
+        rec = FEATURES.setdefault(name, dict(faces=0, windows=0, area=0.0, min_faces=min_faces, min_area=min_area))
+        rec["min_faces"] = max(rec["min_faces"], min_faces)
+        rec["min_area"] = max(rec["min_area"], min_area)
+        for mb in list(_LIVE_BUILDERS):
+            new = mb.faces[_start(before, mb):]
+            rec["faces"] += len(new)
+            rec["area"] += sum(_face_area(mb.verts, f) for f in new)
+        for ws in list(_LIVE_WINSETS):
+            added = ws.items[_start(wins, ws):]
+            rec["windows"] += len(added)
+            rec["area"] += sum(w["ww"] * w["hh"] for w in added)
+
+
+def feature_report(reset=True):
+    """{name: counts + ok} for every feature() block since the last export; FEATURE_EMPTY when below the minimum."""
+    out = {}
+    for name, rec in FEATURES.items():
+        n = rec["faces"] + rec["windows"]
+        ok = n >= max(1, rec["min_faces"]) and rec["area"] >= rec["min_area"]
+        out[name] = dict(faces=rec["faces"], windows=rec["windows"], area=round(rec["area"], 3),
+                         min_faces=rec["min_faces"], min_area=rec["min_area"], ok=ok)
+    if reset:
+        FEATURES.clear()
+    return out
+
+
+# =============================================================================
 # 메시 빌더
 # =============================================================================
 class MeshBuilder:
@@ -66,6 +137,7 @@ class MeshBuilder:
         self.verts, self.faces, self.uvs, self.tags = [], [], [], []
         self.atlas = atlas
         self.split_tiles = split_tiles
+        _LIVE_BUILDERS.add(self)
 
     def quad(self, pts, uv4, tag):
         i = len(self.verts)
@@ -292,6 +364,114 @@ def curtainwall(mb, axis, c, s, a0, a1, z0, z1, fh, wins, lod1=None, lod2=None, 
             paint(lod2, axis, c, s, inner[0][0], inner[-1][1], zf, zf + max(spandrel_h, th), spandrel)
         z = zt
     return dict(modules=len(modules), module_w=sum(modules) / len(modules), floors=nf)
+
+
+def _newell(pts):
+    nx = ny = nz = 0.0
+    for i, p in enumerate(pts):
+        q = pts[(i + 1) % len(pts)]
+        nx += (p[1] - q[1]) * (p[2] + q[2])
+        ny += (p[2] - q[2]) * (p[0] + q[0])
+        nz += (p[0] - q[0]) * (p[1] + q[1])
+    return nx, ny, nz
+
+
+def _clip_rect(poly, x0, x1, y0, y1):
+    """Sutherland-Hodgman: 2D polygon clipped to an axis-aligned rectangle."""
+    for k, lim, keep_ge in ((0, x0, True), (0, x1, False), (1, y0, True), (1, y1, False)):
+        out = []
+        for i, a in enumerate(poly):
+            b = poly[(i + 1) % len(poly)]
+            ina = a[k] >= lim if keep_ge else a[k] <= lim
+            inb = b[k] >= lim if keep_ge else b[k] <= lim
+            if ina:
+                out.append(a)
+            if ina != inb:
+                t = (lim - a[k]) / (b[k] - a[k])
+                out.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+        poly = out
+        if not poly:
+            break
+    return poly
+
+
+def glass_grid(mbs, poly, region, col_w=1.5, row_h=1.65, out=None, z_ref=None, s_ref=None, min_area=0.02):
+    """Glass on any planar polygon (vertical wall, sloped face, gable, roof triangle) cut into panes whose
+    joints follow the ground: rows at constant height (horizontal joints) and columns that are vertical on
+    a vertical wall and run straight down the fall line on a slope. One full texture tile per pane, so a
+    region painted with joints(1, 1, ...) draws the frame of every pane. Cells under a sloping edge become
+    trapezoids/triangles instead of tilted joints.
+
+    poly: 3+ coplanar points (any winding); out: outward normal (default: the polygon's own winding);
+    row_h: pane height in z (on a near-flat roof: the second plan axis, y); z_ref/s_ref: where the joint
+    lines start (default: the polygon's lowest z and smallest horizontal coordinate; on a flat roof z_ref is the
+    y origin). Returns pane count."""
+    A = None
+    mbs = mbs if isinstance(mbs, (list, tuple)) else (mbs,)
+    for mb in mbs:
+        A = A or mb.atlas
+    n = _newell(poly)
+    ln = math.sqrt(n[0] ** 2 + n[1] ** 2 + n[2] ** 2)
+    if ln < 1e-9:
+        return 0
+    n = (n[0] / ln, n[1] / ln, n[2] / ln)
+    if out is None:
+        out = n
+    flat = abs(n[2]) > 0.999
+    if flat:                                            # roof-like: plan grid in x / y
+        h, f = (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)
+        to2 = lambda p: (p[0], p[1])
+        p0 = poly[0]
+        from3 = lambda u, v: (u, v, p0[2] - (n[0] * (u - p0[0]) + n[1] * (v - p0[1])) / n[2])
+    else:
+        hx, hy = -n[1], n[0]                            # horizontal direction lying in the plane
+        hl = math.hypot(hx, hy)
+        h = (hx / hl, hy / hl, 0.0)
+        f = (n[1] * h[2] - n[2] * h[1], n[2] * h[0] - n[0] * h[2], n[0] * h[1] - n[1] * h[0])   # fall line (n x h)
+        if f[2] < 0:
+            f = (-f[0], -f[1], -f[2])
+        p0 = poly[0]
+        s0 = p0[0] * h[0] + p0[1] * h[1]
+        to2 = lambda p: (p[0] * h[0] + p[1] * h[1], p[2])          # (horizontal coordinate, height)
+
+        def from3(u, z):
+            b = (z - p0[2]) / f[2]
+            a = u - s0 - b * (f[0] * h[0] + f[1] * h[1])
+            return (p0[0] + h[0] * a + f[0] * b, p0[1] + h[1] * a + f[1] * b, z)
+    P2 = [to2(p) for p in poly]
+    us, vs = [p[0] for p in P2], [p[1] for p in P2]
+    u_ref = min(us) if s_ref is None else s_ref
+    v_ref = min(vs) if z_ref is None else z_ref
+    uv = A.uv_full(region) if A is not None else [(0, 0), (1, 0), (1, 1), (0, 1)]
+    count = 0
+    k0, k1 = math.floor((min(us) - u_ref) / col_w), math.ceil((max(us) - u_ref) / col_w)
+    j0, j1 = math.floor((min(vs) - v_ref) / row_h), math.ceil((max(vs) - v_ref) / row_h)
+    for k in range(k0, k1):
+        for j in range(j0, j1):
+            x0, x1 = u_ref + k * col_w, u_ref + (k + 1) * col_w
+            y0, y1 = v_ref + j * row_h, v_ref + (j + 1) * row_h
+            cell = _clip_rect(P2, x0, x1, y0, y1)
+            if len(cell) < 3:
+                continue
+            pts = [from3(u, v) for u, v in cell]
+            cn = _newell(pts)
+            if math.sqrt(cn[0] ** 2 + cn[1] ** 2 + cn[2] ** 2) < 2 * min_area:
+                continue
+            tuv = []
+            for u, v in cell:
+                fu, fv = (u - x0) / col_w, (v - y0) / row_h
+                tuv.append((uv[0][0] + (uv[1][0] - uv[0][0]) * fu + (uv[3][0] - uv[0][0]) * fv,
+                            uv[0][1] + (uv[1][1] - uv[0][1]) * fu + (uv[3][1] - uv[0][1]) * fv))
+            if cn[0] * out[0] + cn[1] * out[1] + cn[2] * out[2] < 0:
+                pts, tuv = pts[::-1], tuv[::-1]
+            for mb in mbs:
+                if len(pts) == 4:
+                    mb.quad(pts, tuv, region)
+                else:
+                    for m in range(1, len(pts) - 1):
+                        mb.tri([pts[0], pts[m], pts[m + 1]], [tuv[0], tuv[m], tuv[m + 1]], region)
+            count += 1
+    return count
 
 
 def corner_post(mb, x, y, sx, sy, size, z0, z1, region="frame"):
@@ -1496,6 +1676,7 @@ class WindowSet:
 
     def __init__(self):
         self.items = []
+        _LIVE_WINSETS.add(self)
 
     def add_face(self, axis, c, s, a0, a1, z0, z1, floor, unit):
         """벽면 기준 창: 벽 앞 WIN_OFF, LOD2 는 LOD2_WIN_OFF."""
@@ -1505,6 +1686,30 @@ class WindowSet:
 
     def add_pts(self, pts, pts_lod2, ww, hh, floor, unit):
         self.items.append(dict(pts=pts, pts2=pts_lod2, ww=ww, hh=hh, floor=floor, unit=unit))
+
+    def add_ribbon(self, axis, c, s, a0, a1, z0, z1, floor, unit, pane=1.75, mullion=0.06, frame=None, unit_step=0):
+        """One continuous ribbon (band) window per storey: equal panes across a0..a1 split by thin mullions,
+        instead of separate punched windows with wall between them.
+
+        pane: target pane width (m); the count is round((a1-a0)/pane) so the band ends exactly at a0/a1.
+        mullion: gap between panes (m). frame=(mesh_builders, region) paints that region behind the whole band
+        (layer 1), so each gap reads as a thin mullion rather than wall. unit_step=0 keeps one unit (one
+        lit flat at night) for the whole band; >0 advances the unit every pane. Returns the pane count."""
+        W = a1 - a0
+        if W <= 0.05 or z1 - z0 <= 0.05:
+            return 0
+        n = max(1, round(W / max(pane, 0.1)))
+        pw = (W - mullion * (n - 1)) / n
+        if pw <= 0.05:
+            n, pw = 1, W
+        if frame:
+            mbs, region = frame
+            for mb in (mbs if isinstance(mbs, (list, tuple)) else (mbs,)):
+                paint(mb, axis, c, s, a0, a1, z0, z1, region, layer=1)
+        for i in range(n):
+            x0 = a0 + (pw + mullion) * i
+            self.add_face(axis, c, s, x0, x0 + pw, z0, z1, floor, unit + unit_step * i)
+        return n
 
     def build(self, grid=REF_GRID, atlas=None):
         """UV 배정 후 (main/LOD1 용, LOD2 용) MeshBuilder 반환.
@@ -1705,6 +1910,13 @@ def export_asset(name_base, level, meshes, atlas, out_root, lod2_tex=1024, lot=N
         _FE._DROPPED_KEYS.clear()
     except Exception:  # noqa: BLE001 - an audit is informational, never fail the export
         pass
+    features = feature_report(reset=True)
+    for fname, rec in features.items():
+        if not rec["ok"]:
+            warns.append(f"FEATURE_EMPTY {fname}: {rec['faces']} faces, {rec['windows']} windows, {rec['area']} m2")
+    if features:
+        metadata = dict(metadata or {})
+        metadata["features"] = features
     summary = dict(asset=asset, lot=lot_wd, size=[round(s, 3) for s in size], pivot_shift=[-cx, -cy],
                    tris={k: parts[k].tri_count for k in PARTS}, windows=len(win_main.faces), tex=atlas.size,
                    lod1_tex=atlas.size, lod2_tex=lod2_tex, warnings=warns, notes=notes or {},

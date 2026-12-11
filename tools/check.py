@@ -475,6 +475,16 @@ def check_asset(path, args):
         if low > 0.25:
             warn("texel", f"TEXEL: {low * 100:.0f}% of faces > 1 m2 are below 64 px/m (blurry). Ignore for plain-color faces")
 
+    # 이름 붙인 요소 (K.feature): 보고하려는 디테일이 실제로 면을 만들었는지
+    feats = ((man or {}).get("metadata") or {}).get("features") or {}
+    if feats:
+        info["features"] = {n: f"{r.get('faces', 0)}f {r.get('windows', 0)}w {r.get('area', 0)}m2" for n, r in feats.items()}
+        empty = [n for n, r in feats.items() if not r.get("ok", True)]
+        if empty:
+            err("feature_empty", f"FEATURE_EMPTY: {len(empty)} named feature(s) built less than their minimum "
+                "(a condition skipped them) - fix the generator or stop reporting them as built",
+                [f"{n}: {info['features'][n]} (min {feats[n].get('min_faces')} faces, {feats[n].get('min_area')} m2)" for n in empty])
+
     # 창문
     info["windows"] = len(M["win"].faces) if "win" in M else 0
     audit = ((man or {}).get("metadata") or {}).get("window_audit") or {}

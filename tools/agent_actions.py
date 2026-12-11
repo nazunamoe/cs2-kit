@@ -4,6 +4,7 @@ FIX_TEXT = {
     "FIX_CUSTOM_UV": "ATLAS_UV 만 해당. custom quad UV 를 A.uv_full/A.uv_tile 등 atlas helper 로 교체",
     "FIX_WINDOW_UV": "WindowSet.add_face 로 창을 다시 만들고 custom window UV 를 제거. 창 겹침 여부도 확인",
     "REMOVE_DEGENERATE_FACES": "퇴화 면의 좌표를 확인하고 중복 호출 또는 같은 위치의 정점을 제거",
+    "FIX_EMPTY_FEATURE": "K.feature 로 이름 붙인 요소가 면을 만들지 않음. 조건(간격·범위·높이)을 고쳐 실제로 만들거나, 만들지 않는다면 보고에서 빼고 feature 블록도 지움",
 }
 
 CATEGORY_TEXT = {
@@ -97,6 +98,8 @@ def agent_summary(r):
         tags.append("FIX_WINDOW_UV")
     if "degenerate" in warn_keys:
         tags.append("REMOVE_DEGENERATE_FACES")
+    if "feature_empty" in err_keys:
+        tags.append("FIX_EMPTY_FEATURE")
     fix = "; ".join(FIX_TEXT[t] for t in tags) if tags else "no fix needed"
     lod_name = {"main": "LOD0", "lod1": "LOD1", "lod2": "LOD2"}
     verts = {lod_name[k]: v for k, v in i.get("verts", {}).items() if k in lod_name}
