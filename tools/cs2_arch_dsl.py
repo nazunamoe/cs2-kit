@@ -923,43 +923,53 @@ def build_blend(spec_path: Path, blend_out: Path) -> None:
         if "solid_back_x" in sl:
             sb0, sb1 = float(sl["solid_back_x"][0]), float(sl["solid_back_x"][1])
             add_box(bm_m, uv_m, sb0, sb1, y1 - 0.65, y1, z0 + 0.55, z1 - 0.90, UV_MAP["gable_ivory"])
-        add_box(bm_m, uv_m, x0 + 2.4, x1 - 2.4, y0 + 2.4, y1 - 2.4, z0 + 0.55, z1 - 0.90, UV_MAP["champagne"])
+        add_box(bm_m, uv_m, x0 + 0.26, x1 - 0.26, y0 + 0.26, y1 - 0.65, z0 + 0.55, z1 - 0.90, UV_MAP["shadow_base"])
         gz0, gz1 = z0 + 0.55, z1 - 0.90
         mid_z = gz0 + (gz1 - gz0) * 0.54
         nx = max(4, int(round((x1 - x0 - 2 * cw) / 2.2)))
         for side, gy, sign in (("front", y0 + 0.18, -1.0), ("back", y1 - 0.18, +1.0)):
             if side not in open_sides:
                 continue
+            d0, d1 = (gy - 0.06, y0 + 0.26) if sign < 0 else (y1 - 0.26, gy + 0.06)
+            add_box(bm_m, uv_m, x0 + cw, x1 - cw, d0, d1, gz0, gz0 + 0.09, UV_MAP["bronze_frame"])
+            add_box(bm_m, uv_m, x0 + cw, x1 - cw, d0, d1, gz1 - 0.09, gz1, UV_MAP["bronze_frame"])
             for i in range(nx):
                 bx0 = (x0 + cw) + (x1 - x0 - 2 * cw) * (i / nx)
                 bx1 = (x0 + cw) + (x1 - x0 - 2 * cw) * ((i + 1) / nx)
-                add_box(bm_m, uv_m, bx0 - 0.05, bx0 + 0.05, gy - 0.07, gy + 0.07, gz0, gz1, UV_MAP["bronze_frame"])
-                add_box(bm_m, uv_m, bx0, bx1, gy - 0.05, gy + 0.05, mid_z, mid_z + 0.09, UV_MAP["bronze_frame"])
+                if i > 0:
+                    add_box(bm_m, uv_m, bx0 - 0.045, bx0 + 0.045, d0, d1, gz0 + 0.09, gz1 - 0.09, UV_MAP["bronze_frame"])
+                mx0, mx1 = bx0 + (0.045 if i > 0 else 0.0), bx1 - (0.045 if i < nx - 1 else 0.0)
+                add_box(bm_m, uv_m, mx0, mx1, d0, d1, mid_z, mid_z + 0.08, UV_MAP["bronze_frame"])
                 rc, rr = (i * 2) % 5, (i + (1 if sign < 0 else 3)) % 5
                 ruv = (rc * 0.2 + 0.01, rr * 0.2 + 0.01, (rc + 1) * 0.2 - 0.01, (rr + 1) * 0.2 - 0.01)
                 if sign < 0:
-                    add_quad(bm_w, uv_w, Vector((bx0 + 0.04, gy + 0.04, gz0)), Vector((bx1 - 0.04, gy + 0.04, gz0)), Vector((bx1 - 0.04, gy + 0.04, gz1)), Vector((bx0 + 0.04, gy + 0.04, gz1)), ruv)
-                    add_quad(bm_g, uv_g, Vector((bx0 + 0.04, gy - 0.04, gz0)), Vector((bx1 - 0.04, gy - 0.04, gz0)), Vector((bx1 - 0.04, gy - 0.04, gz1)), Vector((bx0 + 0.04, gy - 0.04, gz1)), (0.05, 0.05, 0.95, 0.95))
+                    add_quad(bm_w, uv_w, Vector((mx0, gy + 0.04, gz0 + 0.09)), Vector((mx1, gy + 0.04, gz0 + 0.09)), Vector((mx1, gy + 0.04, mid_z)), Vector((mx0, gy + 0.04, mid_z)), ruv)
+                    add_quad(bm_w, uv_w, Vector((mx0, gy + 0.04, mid_z + 0.08)), Vector((mx1, gy + 0.04, mid_z + 0.08)), Vector((mx1, gy + 0.04, gz1 - 0.09)), Vector((mx0, gy + 0.04, gz1 - 0.09)), ruv)
                 else:
-                    add_quad(bm_w, uv_w, Vector((bx1 - 0.04, gy - 0.04, gz0)), Vector((bx0 + 0.04, gy - 0.04, gz0)), Vector((bx0 + 0.04, gy - 0.04, gz1)), Vector((bx1 - 0.04, gy - 0.04, gz1)), ruv)
-                    add_quad(bm_g, uv_g, Vector((bx1 - 0.04, gy + 0.04, gz0)), Vector((bx0 + 0.04, gy + 0.04, gz0)), Vector((bx0 + 0.04, gy + 0.04, gz1)), Vector((bx1 - 0.04, gy + 0.04, gz1)), (0.05, 0.05, 0.95, 0.95))
+                    add_quad(bm_w, uv_w, Vector((mx1, gy - 0.04, gz0 + 0.09)), Vector((mx0, gy - 0.04, gz0 + 0.09)), Vector((mx0, gy - 0.04, mid_z)), Vector((mx1, gy - 0.04, mid_z)), ruv)
+                    add_quad(bm_w, uv_w, Vector((mx1, gy - 0.04, mid_z + 0.08)), Vector((mx0, gy - 0.04, mid_z + 0.08)), Vector((mx0, gy - 0.04, gz1 - 0.09)), Vector((mx1, gy - 0.04, gz1 - 0.09)), ruv)
         ny = max(4, int(round((y1 - y0 - 2 * cw) / 2.2)))
         for side, gx, sign in (("right", x1 - 0.18, +1.0), ("left", x0 + 0.18, -1.0)):
             if side not in open_sides:
                 continue
+            d0, d1 = (x1 - 0.26, gx + 0.06) if sign > 0 else (gx - 0.06, x0 + 0.26)
+            add_box(bm_m, uv_m, d0, d1, y0 + cw, y1 - cw, gz0, gz0 + 0.09, UV_MAP["bronze_frame"])
+            add_box(bm_m, uv_m, d0, d1, y0 + cw, y1 - cw, gz1 - 0.09, gz1, UV_MAP["bronze_frame"])
             for i in range(ny):
                 by0 = (y0 + cw) + (y1 - y0 - 2 * cw) * (i / ny)
                 by1 = (y0 + cw) + (y1 - y0 - 2 * cw) * ((i + 1) / ny)
-                add_box(bm_m, uv_m, gx - 0.07, gx + 0.07, by0 - 0.05, by0 + 0.05, gz0, gz1, UV_MAP["bronze_frame"])
-                add_box(bm_m, uv_m, gx - 0.05, gx + 0.05, by0, by1, mid_z, mid_z + 0.09, UV_MAP["bronze_frame"])
+                my0, my1 = by0 + (0.045 if i > 0 else 0.0), by1 - (0.045 if i < ny - 1 else 0.0)
+                if i > 0:
+                    add_box(bm_m, uv_m, d0, d1, by0 - 0.045, by0 + 0.045, gz0 + 0.09, gz1 - 0.09, UV_MAP["bronze_frame"])
+                add_box(bm_m, uv_m, d0, d1, my0, my1, mid_z, mid_z + 0.08, UV_MAP["bronze_frame"])
                 rc, rr = (i * 3 + 1) % 5, (i + (0 if sign > 0 else 2)) % 5
                 ruv = (rc * 0.2 + 0.01, rr * 0.2 + 0.01, (rc + 1) * 0.2 - 0.01, (rr + 1) * 0.2 - 0.01)
                 if sign > 0:
-                    add_quad(bm_w, uv_w, Vector((gx - 0.04, by0 + 0.04, gz0)), Vector((gx - 0.04, by1 - 0.04, gz0)), Vector((gx - 0.04, by1 - 0.04, gz1)), Vector((gx - 0.04, by0 + 0.04, gz1)), ruv)
-                    add_quad(bm_g, uv_g, Vector((gx + 0.04, by0 + 0.04, gz0)), Vector((gx + 0.04, by1 - 0.04, gz0)), Vector((gx + 0.04, by1 - 0.04, gz1)), Vector((gx + 0.04, by0 + 0.04, gz1)), (0.05, 0.05, 0.95, 0.95))
+                    add_quad(bm_w, uv_w, Vector((gx - 0.04, my0, gz0 + 0.09)), Vector((gx - 0.04, my1, gz0 + 0.09)), Vector((gx - 0.04, my1, mid_z)), Vector((gx - 0.04, my0, mid_z)), ruv)
+                    add_quad(bm_w, uv_w, Vector((gx - 0.04, my0, mid_z + 0.08)), Vector((gx - 0.04, my1, mid_z + 0.08)), Vector((gx - 0.04, my1, gz1 - 0.09)), Vector((gx - 0.04, my0, gz1 - 0.09)), ruv)
                 else:
-                    add_quad(bm_w, uv_w, Vector((gx + 0.04, by1 - 0.04, gz0)), Vector((gx + 0.04, by0 + 0.04, gz0)), Vector((gx + 0.04, by0 + 0.04, gz1)), Vector((gx + 0.04, by1 - 0.04, gz1)), ruv)
-                    add_quad(bm_g, uv_g, Vector((gx - 0.04, by1 - 0.04, gz0)), Vector((gx - 0.04, by0 + 0.04, gz0)), Vector((gx - 0.04, by0 + 0.04, gz1)), Vector((gx - 0.04, by1 - 0.04, gz1)), (0.05, 0.05, 0.95, 0.95))
+                    add_quad(bm_w, uv_w, Vector((gx + 0.04, my1, gz0 + 0.09)), Vector((gx + 0.04, my0, gz0 + 0.09)), Vector((gx + 0.04, my0, mid_z)), Vector((gx + 0.04, my1, mid_z)), ruv)
+                    add_quad(bm_w, uv_w, Vector((gx + 0.04, my1, mid_z + 0.08)), Vector((gx + 0.04, my0, mid_z + 0.08)), Vector((gx + 0.04, my0, gz1 - 0.09)), Vector((gx + 0.04, my1, gz1 - 0.09)), ruv)
         for bm_l, uv_l in ((bm_l1, uv_l1), (bm_l2, uv_l2)):
             add_box(bm_l, uv_l, x0, x1, y0, y1, z0, z1, UV_MAP["spandrel"], fuv={"top": UV_MAP["roof_paver"], "back": UV_MAP["gable_ivory"]})
 
