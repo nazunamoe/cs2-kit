@@ -382,7 +382,10 @@ def cycle_once(args, generator, env_over, label, pin_asset=False):
             gate = read_json(os.path.join(ROOT, gate_path), None)
     asset_name = (gate or {}).get("asset")
     mirror = asset_mirror(asset_name) if asset_name else None
+    pending_fix = read_json(STATE).get("fix")                     # a fix in progress survives quick runs (of any asset)
     state = read_json(mirror) if mirror and os.path.isfile(mirror) else read_json(STATE)    # per-asset history when it exists
+    if pending_fix:
+        state["fix"] = pending_fix
     gen_hash = digest(generator)
     if state.get("generator_hash") != gen_hash:
         state["visual_review"] = "NOT_CHECKED"
@@ -433,6 +436,10 @@ def cycle_once(args, generator, env_over, label, pin_asset=False):
         if status == "NEEDS_HUMAN_REVIEW":
             next_action["reason"] = ("large photo pitch differences (%s); compare the same camera photo and model first, "
                                      "then record the review") % "; ".join(photo_attention(gate))
+    if pending_fix and status == "PASS":
+        env_flags = "".join(f" --env {k}={v}" for k, v in (pending_fix.get("env") or {}).items())
+        next_action = {"command": f"python tools/agent.py fix --project {NAME} --generator {os.path.basename(generator)} --finish{env_flags} --json",
+                       "reason": "a fix is open: keep iterating with quick + renders, then finish it once (final + outside-scope comparison)"}
     brief = builder_brief(gate, status)
     state.update({
         "current_stage": f"{args.mode}:{status}", "generator": os.path.relpath(generator, ROOT),
@@ -823,6 +830,13 @@ def fix(args):
         raise SystemExit(f"generator not found: {args.generator}")
     with project_lock():
         state = read_json(STATE)
+        if args.cancel:
+            dropped = state.pop("fix", None)
+            if dropped:
+                state["current_stage"] = "fix:cancelled"
+                state["next_action"] = {"command": None, "reason": "fix cancelled; the snapshot stays in " + str(dropped.get("snapshot"))}
+                save_state(state)
+            emit({"status": "OK", "cancelled": bool(dropped), "next_action": state.get("next_action")}, args.json)
         if not args.finish:
             asset = args.asset or (state.get("last_gate") or {}).get("asset")
             if not asset:
@@ -836,7 +850,8 @@ def fix(args):
                 raise SystemExit("compare.py did not return a snapshot")
             fix_env = parse_env(args.env)
             state["fix"] = {"request": args.request, "snapshot": snapshot, "asset": asset, "box": args.box, "env": fix_env,
-                            "generator": os.path.relpath(generator, ROOT), "before_hash": digest(generator)}
+                            "generator": os.path.relpath(generator, ROOT), "before_hash": digest(generator),
+                            "started": datetime.datetime.now().isoformat(timespec="seconds")}
             state["current_stage"] = "fix:edit_pending"
             env_flags = "".join(f" --env {k}={v}" for k, v in fix_env.items())
             finish_cmd = f"python tools/agent.py fix --project {NAME} --generator {os.path.basename(generator)} --finish{env_flags} --json"
@@ -861,7 +876,7 @@ def fix(args):
             diff_cmd = [PY, os.path.join(KIT, "tools", "compare.py"), "diff", fix_state["snapshot"],
                         os.path.join(ROOT, "output", fix_state["asset"])]
             if fix_state.get("box"):
-                diff_cmd.append("--box=" + fix_state["box"])
+                diff_cmd.append("--gbox=" + fix_state["box"])      # fix --box is in generator coordinates
             diff_code, diff_log = run(diff_cmd)
             compare_status = "FAIL" if diff_code else "PASS"
         else:
@@ -990,13 +1005,14 @@ def main():
     p.add_argument("--generator", required=True)
     p.add_argument("--request", default="")
     p.add_argument("--asset", default="")
-    p.add_argument("--box", default="")
+    p.add_argument("--box", default="", help="x0,x1,y0,y1,z0,z1 in generator coordinates (the numbers in the generator code)")
     p.add_argument("--finish", action="store_true")
+    p.add_argument("--cancel", action="store_true", help="close an open fix without finishing it (the Stop hook blocks while one is open)")
     p.add_argument("--env", action="append", default=[], metavar="KEY=VALUE",
                    help="environment variable for the generator, e.g. ASSET=D108 (saved at begin, reused by --finish)")
     p.set_defaults(fn=fix)
     args = ap.parse_args()
-    if args.cmd == "fix" and not args.finish and not args.request:
+    if args.cmd == "fix" and not args.finish and not args.cancel and not args.request:
         ap.error("fix requires --request")
     args.fn(args)
 

@@ -5,7 +5,8 @@ compare.py — 수정 전후 비교 (다른 부분을 건드리지 않았는지 
   python tools/compare.py snap output/<asset>                 → backup/<asset>_<시각>/ 에 복사 (수정 전에 한 번)
   python tools/compare.py diff backup/<asset>_<시각> output/<asset>
       메시별 tris 차이, 추가·삭제된 면 수와 위치(범위), 텍스처 픽셀이 바뀐 영역(px 범위)을 출력
-      --box=x0,x1,y0,y1,z0,z1  (음수가 있으면 = 로 붙여 쓸 것) 이 범위 밖에서 바뀐 면이 있으면 오류 (예: "입구만 고쳤다" 확인)
+      --box=x0,x1,y0,y1,z0,z1  (음수가 있으면 = 로 붙여 쓸 것) 이 범위 밖에서 바뀐 면이 있으면 오류 (예: "입구만 고쳤다" 확인). 내보낸 좌표(피벗 이동 후)
+      --gbox=x0,x1,y0,y1,z0,z1 같은 검사, 생성기 좌표(생성기 코드·check 예시의 숫자). agent.py fix --box 는 이쪽으로 넘긴다
 종료 코드: --box 위반이면 1
 """
 import argparse
@@ -41,7 +42,8 @@ def main():
     ap.add_argument("cmd", choices=["snap", "diff"])
     ap.add_argument("a")
     ap.add_argument("b", nargs="?")
-    ap.add_argument("--box")
+    ap.add_argument("--box", help="x0,x1,y0,y1,z0,z1 in exported coordinates (after the pivot move)")
+    ap.add_argument("--gbox", help="x0,x1,y0,y1,z0,z1 in generator coordinates (converted with the new asset's manifest pivot_shift)")
     ap.add_argument("--backup", default="backup")
     ap.add_argument("--json", nargs="?", const="", default=None,
                     help="write a machine-readable diff (no path: print it)")
@@ -54,6 +56,12 @@ def main():
         return
     A = load_asset(a.a); B = load_asset(a.b)
     box = [float(t) for t in a.box.split(",")] if a.box else None
+    if a.gbox:
+        if a.box:
+            raise SystemExit("give --box (exported coordinates) or --gbox (generator coordinates), not both")
+        g = [float(t) for t in a.gbox.split(",")]
+        sh = (B[3] or {}).get("pivot_shift") or [0.0, 0.0]            # exported = generator + pivot_shift
+        box = [g[0] + sh[0], g[1] + sh[0], g[2] + sh[1], g[3] + sh[1], g[4], g[5]]
     quiet = a.json is not None
     say = print if not quiet else (lambda *args, **kwargs: None)
     bad = 0

@@ -4,7 +4,8 @@
 > Do not edit by hand; change the tool's argparse text and regenerate.
 
 ```text
-usage: compare.py [-h] [--box BOX] [--backup BACKUP] [--json [JSON]]
+usage: compare.py [-h] [--box BOX] [--gbox GBOX] [--backup BACKUP]
+                  [--json [JSON]]
                   {snap,diff} a [b]
 
 positional arguments:
@@ -14,7 +15,10 @@ positional arguments:
 
 options:
   -h, --help       show this help message and exit
-  --box BOX
+  --box BOX        x0,x1,y0,y1,z0,z1 in exported coordinates (after the pivot
+                   move)
+  --gbox GBOX      x0,x1,y0,y1,z0,z1 in generator coordinates (converted with
+                   the new asset's manifest pivot_shift)
   --backup BACKUP
   --json [JSON]    write a machine-readable diff (no path: print it)
 ```

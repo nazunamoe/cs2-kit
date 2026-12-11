@@ -91,7 +91,7 @@ Do not repeat an unchanged failing command. After three attempts with the same w
 Begin before editing. Use the current asset from the last gate or pass `--asset`.
 
 ```bash
-python tools/agent.py fix --project <project> --generator <name>_cs2.py --request "change only entrance railing" --box=x0,x1,y0,y1,z0,z1 --json
+python tools/agent.py fix --project <project> --generator <name>_cs2.py --request "change only entrance railing" --box=x0,x1,y0,y1,z0,z1 --json   # generator coordinates
 ```
 
 Edit only the requested scope, iterate with `quick` and renders, then run the exact returned `--finish` command once. This runs final and `compare.py diff`. A mesh change outside `--box` fails the fix. If the current build fails or produces another asset, compare is `NOT_CHECKED`; stale output is never used as a successful diff. Inspect the returned artifacts and record review before final PASS.

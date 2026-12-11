@@ -48,7 +48,22 @@ def human_review_recorded():
     return not rest
 
 
-if final_stage and gate.get("status") != "PASS" and not human_review_recorded():
+def open_fix():
+    """A fix begun in the last 24 h and not finished. Older or untimed ones (left from before quick runs kept
+    fixes open) do not block; close them with `agent.py fix --cancel`."""
+    import datetime
+    started = (state.get("fix") or {}).get("started")
+    try:
+        return datetime.datetime.now() - datetime.datetime.fromisoformat(started) < datetime.timedelta(hours=24)
+    except (TypeError, ValueError):
+        return False
+
+
+if open_fix():                           # a fix was begun but never finished (quick runs keep it open)
+    next_action = state.get("next_action") or {}
+    print(json.dumps({"decision": "block", "reason": "A fix is still open (%s). Finish it once: %s (or close it: agent.py fix --cancel)" % (
+        state["fix"].get("request", "?"), next_action.get("command") or "agent.py fix --finish")}, ensure_ascii=False))
+elif final_stage and gate.get("status") != "PASS" and not human_review_recorded():
     next_action = state.get("next_action") or {}
     reason = "Final gate is %s. Next action: %s (%s)" % (
         gate.get("status", "NOT_CHECKED"), next_action.get("command"), next_action.get("reason", "inspect state"))

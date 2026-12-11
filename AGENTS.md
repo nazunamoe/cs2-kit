@@ -10,14 +10,14 @@ Create one `<Name>_cs2.py` and `building_spec_<Name>.yaml` from the active proje
 4. Read only what the current building needs. Do not load `cs2kit.py`, all tools, all photos, or old project history by default; `inspect.signature` an uncertain API.
 5. Questions: do not ask routine modeling questions; choose a value, mark it `# estimated` in YAML, list it in the report. Ask once, with your recommended reading, only when a wrong guess spoils everything: floor count, front direction, which building, or a shape the user described in words that reads two ways (e.g. "recessed from floor 10": set back, or cut in at an angle?). Otherwise keep going; on a whole-complex job do not stop for status reports.
 6. Gate PASS means "not broken", not "looks like the photo". Say a detail exists only after seeing it in a render; wrap every detail you will name in `with K.feature("name"):` (`FEATURE_EMPTY` = never built).
-7. Honest status: a skipped check is not a pass. A face compared only by eye (no same-camera photo comparison) is reported as `NEEDS_HUMAN_REVIEW` at the top of the report, not PASS, and that is an acceptable end state. Never report PASS for FAIL, INCOMPLETE, or PARTIAL.
+7. Honest status: a skipped check is not a pass. PASS for a face needs a same-camera comparison (`tools/qa/cmp_cam.py`/`verify.py` with the photo's meta camera, or `photo_refs.json` checks); a `render.py --photo` side-by-side is an eye comparison. A face compared only by eye is reported as `NEEDS_HUMAN_REVIEW` at the top of the report, and that is an acceptable end state. Never report PASS for FAIL, INCOMPLETE, or PARTIAL.
 
 ## Loop
 
 ```bash
 python tools/agent.py resume --project <project> --json        # start here; finish any unanswered_requests first
 python tools/agent.py cycle  --project <project> --generator <name>_cs2.py --mode quick --label <step> --json
-python tools/render.py output/<asset> -o previews/<step>.png --views <views> --photo photos/<same view>.jpg
+python tools/render.py output/<asset> -o previews/<step>.png --views <views> --photo photos/<same view>.jpg --project <project>
 python tools/agent.py cycle  --project <project> --generator <name>_cs2.py --mode final --label final --json
 ```
 
@@ -25,7 +25,7 @@ python tools/agent.py cycle  --project <project> --generator <name>_cs2.py --mod
 - While working: `quick` + a render beside the photo of the same view after each change. This is the iteration loop; it needs no Blender and no review record.
 - Once, before reporting: `final` (FBX, LOD, photo/tile checks, strict gate), open the artifacts in its `next_action`, run that exact `review` command. Not after every edit.
 - Order: mass and floor pitch -> windows -> facade parts -> roof -> LOD -> textures -> YAML -> final. A repeated photo mismatch gets three attempts, then evidence and reason go under `photo_mismatch_notes`.
-- Scoped change to a finished asset: `agent.py fix ... --request ... --box=...`, iterate with `quick`, then the returned `--finish` once.
+- Scoped change to a finished asset: `agent.py fix ... --request ... --box=...` (generator coordinates), iterate with `quick`, then the returned `--finish` once (`fix --cancel` drops it).
 - Photos: contact sheets first (`agent.py photos`), then representative photos, then crops of unclear areas; record with `agent.py observe`. Never invent visual findings. Naver VR refs: `docs/agent/NAVER_VR.md`.
 
 ## Coordinates and core API
@@ -49,13 +49,23 @@ K.export_asset(NAME,LEVEL,dict(main=mb,lod1=l1,lod2=l2,gls=g,lod1_gls=g1,windows
 
 Use atlas UV helpers for custom quads. `axbox(o0=0)` attaches to an existing wall; do not use it for a wall-less roof screen. LOD1 < 50% of main, LOD2 <= 500 tris, main target 30k-60k, warning above 95k. Never reduce real floors or bays to save triangles. `render.py --gbox` takes generator coordinates; `--box` takes exported ones.
 
+## Checks that caught real mistakes
+
+- Floor count from two independent photos; with a scan, roof heights from orthographic tops (`pair_ortho` 0/180/90, ±0.1 m) minus the `with_parapets` rim.
+- Do not assume one box: list per-segment offsets, height steps, cores and cut corners from the satellite outline first.
+- Twin or sibling towers: compare their zone lists for missing parts (parapets, roof boxes, entrances) before measuring anything new.
+- A user instruction ("no entrances", "same windows") applies to every instance, left and right, all faces, at once.
+- Windows within 0.05 m of a wall-piece end silently vanish; count windows after adding them.
+- An entrance is a set (recess, frame/lintel, canopy, glazing split, windows above, step, side fixtures), read from a close frontal photo.
+- When the user points at a face in a screenshot, render the same angle first (`tools/qa/modcam.py`) and locate it with `agent.py probe` before editing.
+
 ## Final report
 
 Status line first (PASS / NEEDS_HUMAN_REVIEW / FAIL and why). Then files, gate/check statuses, warnings, FBX status, estimated values, remaining photo/tile issues with reasons, and in-game checks: real scale, window grid, alpha, flicker, night lights, front direction, colors, entrance, signature registration. Building-specific numbers go to the project `shape_notes.md`; general lessons to `memory/LESSONS.md`.
 
 ## On demand
 
-- Apartments, before the first build and before the final report: `memory/CHECKLIST.md` (start/mass/facade/report checks) and `memory/MODELING_RULES.md` (engine pitfalls)
+- Apartments, before the first build and before the final report, when present (local, not in git): `memory/CHECKLIST.md` and `memory/MODELING_RULES.md` (engine pitfalls)
 - Workflow detail, gate states, fix: `docs/agent/WORKFLOW.md`; tool commands: `TOOLS_CLAUDE.md`
 - Facade modeling: `docs/agent/MODELING.md`, `FACADE_MEASURED.md`, `FACADE_KNOWHOW.md`; photo-only evidence: `PHOTO_ONLY.md`
 - Generic volumes: `docs/agent/VOLUMES.md`; memory scope: `docs/agent/MEMORY.md`

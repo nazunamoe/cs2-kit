@@ -18,8 +18,9 @@ python tools/agent.py photos --project P --page 0 --page-size 16 --json
 python tools/agent.py observe --project P --photo photos/front.jpg --side front --note NOTE --json
 python tools/agent.py probe --project P --shot 101_side5.png --frame work/frame_101.json --px X,Y [--px X,Y | --frac FX,FY] --json
 python tools/agent.py colordiff --project P --shot 103_side15.png --frame work/frame_103.json --color tan --json
-python tools/agent.py fix --project P --generator G --request TEXT --box=x0,x1,y0,y1,z0,z1 [--env KEY=VALUE] --json   # --env is saved and reused by --finish
-python tools/agent.py fix --project P --generator G --finish [--env KEY=VALUE] --json
+python tools/agent.py fix --project P --generator G --request TEXT --box=x0,x1,y0,y1,z0,z1 [--env KEY=VALUE] --json   # --box in generator coordinates; --env is saved and reused by --finish
+python tools/agent.py fix --project P --generator G --finish [--env KEY=VALUE] --json   # once, after iterating with quick
+python tools/agent.py fix --project P --generator G --cancel --json                      # drop an open fix (the Stop hook blocks one begun < 24 h ago)
 ```
 
 The agent result contains `status`, per-check states, errors/warnings, `next_action`, and paths to detailed gate/log/state files. It deliberately does not echo the full report. Agent runs use a per-project lock and explicit project paths. A lock whose process has exited (or whose pid was recycled) is removed with a `[lock]` notice on stderr; a lock held by a live run ends the command with exit code 3 and, with `--json`, `{"status": "LOCKED", "pid": ...}` on stdout. Exit codes: 0 PASS, 1 FAIL, 2 INCOMPLETE, 3 LOCKED.
@@ -136,7 +137,7 @@ Scans are measurement references. Never copy their geometry or textures into the
 
 ```bash
 python tools/compare.py snap output/A
-python tools/compare.py diff backup/SNAPSHOT output/A --box=-11,11,-8,0,0,6
+python tools/compare.py diff backup/SNAPSHOT output/A --gbox=-11,11,-8,0,0,6   # generator coordinates (--box: exported)
 python tools/run_blender.py --find
 python tools/run_blender.py --set "C:\path\to\blender.exe"
 python tools/run_blender.py --set-py ".venv-bpy\Scripts\python.exe"
