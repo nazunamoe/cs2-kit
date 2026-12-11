@@ -548,9 +548,7 @@ def build_blend(spec_path: Path, blend_out: Path) -> None:
             wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, z0 + 1.08, z0 + 2.02, 0.24, (), "none"
             ac_side = "full"
         elif kind == "refuge_dark":
-            w_half = min(1.35, max(0.55, (span - 0.72) * 0.5))
-            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, pz0, pz1, 0.72, (), "open_bars"
-            ac_side = "full"
+            wa0, wa1, wz0, wz1, rec, m_fracs, r_style = a0 + 0.10, a1 - 0.10, z0 + 0.28, z1 - 0.26, 0.85, (0.33, 0.67), "open_bars"
         elif kind == "stair_land":
             w_half = min(0.54, span * 0.27)
             wa0, wa1, wz0, wz1, rec, m_fracs, r_style = mid_a - w_half, mid_a + w_half, z0 + 1.68, z0 + 2.48, 0.22, (), "none"
