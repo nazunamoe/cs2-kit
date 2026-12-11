@@ -92,7 +92,9 @@ Before reporting a tower or revising a first-pass build, in this order:
 5. Windows within 0.05 m of a wall-piece end silently vanish; check counts after adding windows.
 6. An entrance is not just a door: from a close, frontal photo list every element (recess, frame/lintel, canopy or porch, glazing split, windows above, step/threshold, side fixtures) and model that set. Check what the model actually shows (same-camera render) before saying it exists.
 7. Place a photo pixel in the model with a ray cast (Blender BVH) before editing: it gives the face, its normal (which part/face type) and the coordinate.
-8. Run `lod_check` and record the image review before any PASS report. Put building-specific numbers in the project `shape_notes.md`, generalizable lessons in `memory/LESSONS.md`.
+8. Wrap every detail you will name in the report in `with K.feature("name"):`; `FEATURE_EMPTY` means it was never built. Then look for it in the render.
+9. When a shape description is ambiguous ("recessed from floor 10"), show your reading first (a section sketch or a quick mass render) and get it confirmed before detailing.
+10. Run `lod_check` and record the image review before any PASS report. Put building-specific numbers in the project `shape_notes.md`, generalizable lessons in `memory/LESSONS.md`.
 
 ## Final report
 

@@ -7,6 +7,7 @@ Run commands from the kit root. `agent.py` requires `--project`; lower-level too
 ```bash
 python tools/agent.py doctor --project P --json
 python tools/agent.py resume --project P --json
+python tools/agent.py resume --project P --ack --json      # after finishing the request(s) listed in unanswered_requests
 python tools/agent.py cycle --project P --generator G --mode quick|visual|final --label STEP --brief --json
 python tools/agent.py review --project P --status PASS|FAIL|NEEDS_HUMAN_REVIEW --note NOTE --artifact PATH --json
 python tools/agent.py cycle --project P --generator G --mode final --variants TOWER=L,I,M --label STEP --json   # one gate per value of an env var the generator reads
@@ -24,6 +25,8 @@ python tools/agent.py fix --project P --generator G --finish [--env KEY=VALUE] -
 The agent result contains `status`, per-check states, errors/warnings, `next_action`, and paths to detailed gate/log/state files. It deliberately does not echo the full report. Agent runs use a per-project lock and explicit project paths. A lock whose process has exited (or whose pid was recycled) is removed with a `[lock]` notice on stderr; a lock held by a live run ends the command with exit code 3 and, with `--json`, `{"status": "LOCKED", "pid": ...}` on stdout. Exit codes: 0 PASS, 1 FAIL, 2 INCOMPLETE, 3 LOCKED.
 
 When one generator builds several assets (an env var picks the tower or type), `agent.py cycle --variants KEY=a,b,c` runs the chosen mode once per value under one lock: labels become `<label>_<value>`, the exit code is the worst of the runs, and each variant's `next_action` review command already carries `--asset`. Every cycle and review also writes `work/assets/<asset>.json`, so reviewing one asset no longer loses another's state; `work/agent_state.json` (and `resume`, `doctor`, the Stop hook) still mean "last run". Run `agent.py assets` to see all of them. Per-asset refs: when a run's env value names `refs/photo_refs_<value>.json` (e.g. `ASSET=D108` -> `refs/photo_refs_D108.json`), `cycle` and `fix` use it as `photo_refs.json` for that run only and restore the original byte for byte afterwards. `fix` takes `--env KEY=VALUE` (saved at begin, reused by `--finish`) so a multi-asset generator is built and compared for the right asset; if the finish build is another asset the outside-scope comparison is NOT_CHECKED and the result is INCOMPLETE, never PASS. While the image review is pending, a photo check whose INFO lines show a floor or bay pitch off by 50% or more turns the result into NEEDS_HUMAN_REVIEW (`photo_attention=...` in `gate.incomplete`, listed in `next_action.reason`); recording `review --status PASS` clears it. The NEEDS_HUMAN_REVIEW note no longer claims that image input is unavailable. `check.py` now names the material that blocks windows (`WIN_BLOCKED ... | blocked by: rail x75 (min 0.115 m) | columns (x,y): ...`, also in the error's `detail`): an alpha rail bar or grille bar hitting a window check point is the usual cause, so change that part's width or phase slightly. Old z-up OBJ exports (test4) are rotated upright by `objio.load_asset` when the main mesh sinks below the ground.
+
+`resume` lists `unanswered_requests`: the last user prompt of every recent session that ended mid-turn (power cut, crash, killed terminal), read from `projects/.requests.jsonl` (prompts from `.claude/hooks/request_log.py`, turn ends from `stop_gate.py` only when it lets the turn end; in one session a re-prompt more than 10 minutes later with no turn end between counts as a cut-off). A listed request predates the saved gate status, so a PASS in the same output does not mean it was done: finish it, then run `resume --ack`. The Stop hook no longer repeats its block when the last review is NEEDS_HUMAN_REVIEW with a note and reviewed artifacts and nothing else fails or is missing (e.g. no photo refs, so an eye-only comparison may not be PASS).
 
 `probe` (read-only, needs the asset `.blend` from a final build) answers "which face, material and coordinate does this photo pixel land on?" before you edit: it casts a ray through the pixel with the same camera as `tools/qa/cmp_cam.py --frame` (LOD meshes removed) and prints the object (main or window), atlas region, normal, asset xyz and generator xyz. Pixels are in the original photo; `--frac` takes fractions of width and height. Parts the generator rotates are not converted to local coordinates. 104 needs `--frame work/frame_104_gen.json`.
 
@@ -53,6 +56,10 @@ python tools/check.py output/<asset> --list 10 --json previews/check.json
 
 Errors include naming, ground/pivot, LOD budgets, coplanar faces, blocked windows, UV/atlas issues, and textures. Warnings include texel density, lot size, and main >95k tris. `WIN_DROPPED` is a warning read from the export manifest: the zone builder dropped that many windows because they sat within 5 cm of a wall-piece end, so it is a count of silent losses rather than a guess from the mesh. Coordinates are generator coordinates when a manifest exists.
 
+Named features: wrap every detail you will name in a report in `with K.feature("pilasters"):` (optionally `min_faces=`, `min_area=` in m2). Faces and windows added to any builder inside the block are counted (same name adds up across calls), written to `manifest.json` `metadata.features`, and `check.py` FAILs a feature below its minimum (`FEATURE_EMPTY`). This catches a detail that a condition silently skipped ("only when the gap > 1.6 m"). It proves existence, not visibility: still look at the render.
+
+Facade helpers: `W.add_ribbon(axis, c, s, a0, a1, z0, z1, floor, unit, pane=1.75, mullion=0.06, frame=(mb, "frame"))` makes one continuous ribbon window per storey (equal panes, thin mullion gaps, optional frame paint behind). `K.glass_grid(mbs, poly, region, col_w, row_h, out=...)` glazes any planar polygon (wall, gable, slope, roof triangle) with ground-aligned joints: rows at constant height, columns vertical on a wall and along the fall line on a slope; give the region a `tile=` and a `joints(1, 1, ...)` painter.
+
 `[CS2_AGENT_SUMMARY]` action tags:
 
 | Tag | Meaning | Allowed response |
@@ -62,6 +69,7 @@ Errors include naming, ground/pivot, LOD budgets, coplanar faces, blocked window
 | `FIX_CUSTOM_UV` | ATLAS_UV | Use atlas UV helpers on custom quads |
 | `FIX_WINDOW_UV` | WIN_UV | Rebuild with `WindowSet.add_face`; remove custom window UVs |
 | `REMOVE_DEGENERATE_FACES` | zero-area warning | Inspect coordinates and duplicate calls/vertices |
+| `FIX_EMPTY_FEATURE` | FEATURE_EMPTY | A `K.feature` block built nothing: fix the condition, or drop the detail from the report |
 
 Tags are suggestions tied to actual warnings/errors, not reasons to alter measured building structure.
 
@@ -71,7 +79,8 @@ Tags are suggestions tied to actual warnings/errors, not reasons to alter measur
 python tools/render.py output/A -o previews/v.png                    # default preview: 8 views around the building, 4x2 (cycle uses this)
 python tools/render.py output/A -o previews/a.png --views front,iso,top,lod1,lod2   # explicit views: one row unless --cols N
 python tools/render.py output/A -o previews/z.png --views front --zoom 3,0.5,0.1
-python tools/render.py output/A -o previews/b.png --views yaw30:pitch5 --box=-10,10,-5,3,0,8
+python tools/render.py output/A -o previews/b.png --views yaw30:pitch5 --box=-10,10,-5,3,0,8    # exported coordinates (after the pivot move)
+python tools/render.py output/A -o previews/g.png --views yaw30:pitch5 --gbox=-10,10,-5,3,0,8   # generator coordinates (generator code / check examples)
 python tools/render.py output/A -o previews/l.png --views front,back --lods            # main | LOD1 | LOD2 per view, same camera
 python tools/render.py output/A -o previews/l1.png --views front,lod1:yaw0:pitch8       # lod1/lod2 accept their own yaw/pitch
 python tools/render.py output/A -o previews/n.png --views front --night

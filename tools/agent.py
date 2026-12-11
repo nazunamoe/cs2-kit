@@ -531,16 +531,85 @@ def doctor(args):
     emit(result, args.json)
 
 
+REQUEST_LOG = os.path.join(KIT, "projects", ".requests.jsonl")   # written by .claude/hooks/request_log.py
+
+
+def unanswered_requests(days=3.0, gap_min=10.0):
+    """Prompts that never got a real turn end (power cut, crash, dead session), newest first.
+
+    Per session: a prompt followed by another prompt with no turn end between them, more than gap_min
+    minutes later, was cut off ("the computer died, carry on" typed into the same session); a quick
+    follow-up is usually an Esc interrupt and is skipped. The last prompt of a session is cut off too,
+    except in the newest session, whose last prompt is the turn running now. `resume --ack` hides them."""
+    try:
+        with open(REQUEST_LOG, encoding="utf-8") as f:
+            rows = [json.loads(line) for line in f if line.strip()]
+    except (OSError, ValueError):
+        return []
+    acked = {(r.get("session"), r.get("of")) for r in rows if r.get("event") == "ack"}
+    by_session, newest = {}, None
+    for r in rows:
+        if r.get("event") in ("prompt", "stop") and r.get("session"):
+            by_session.setdefault(r["session"], []).append(r)
+            newest = r["session"]
+
+    def when(r):
+        try:
+            return datetime.datetime.fromisoformat(r.get("ts", ""))
+        except ValueError:
+            return None
+
+    cutoff = datetime.datetime.now() - datetime.timedelta(days=days)
+    out = []
+    for sid, seq in by_session.items():
+        for i, r in enumerate(seq):
+            if r["event"] != "prompt":
+                continue
+            nxt = seq[i + 1] if i + 1 < len(seq) else None
+            if nxt is None:
+                cut = sid != newest
+            elif nxt["event"] == "prompt":
+                t0, t1 = when(r), when(nxt)
+                cut = bool(t0 and t1 and (t1 - t0).total_seconds() > gap_min * 60)
+            else:
+                cut = False
+            t = when(r)
+            if cut and t and t >= cutoff and (sid, r.get("ts")) not in acked:
+                out.append({"session": sid, "ts": r.get("ts"), "project": r.get("project"),
+                            "text": (r.get("text") or "")[:300]})
+    return sorted(out, key=lambda r: r["ts"], reverse=True)
+
+
+def ack_requests(pending):
+    if not pending:
+        return
+    now = datetime.datetime.now().isoformat(timespec="seconds")
+    with open(REQUEST_LOG, "a", encoding="utf-8") as f:
+        for r in pending:
+            f.write(json.dumps({"ts": now, "session": r["session"], "of": r["ts"], "event": "ack"}, ensure_ascii=False) + "\n")
+
+
 def resume(args):
     require_project()
+    pending = unanswered_requests()
+    if getattr(args, "ack", False):
+        ack_requests(pending)
+        emit({"status": "OK", "acknowledged": len(pending), "next_action": None}, args.json)
     state = read_json(STATE, None)
     if not state:
-        emit({"status": "NOT_CHECKED", "next_action": {"command": f"python tools/agent.py doctor --project {NAME} --json",
-                                                       "reason": "no saved state"}}, args.json)
+        emit({"status": "NOT_CHECKED", "unanswered_requests": pending,
+              "next_action": {"command": f"python tools/agent.py doctor --project {NAME} --json", "reason": "no saved state"}},
+             args.json)
+    next_action = dict(state.get("next_action") or {})
+    if pending:
+        next_action["reason"] = ("UNANSWERED REQUEST: a session ended mid-turn after the prompt in unanswered_requests; "
+                                 "finish that request first (the gate status below predates it), then run "
+                                 f"`python tools/agent.py resume --project {NAME} --ack`. " + str(next_action.get("reason") or ""))
     emit({"status": (state.get("last_gate") or {}).get("status", "NOT_CHECKED"),
+          "unanswered_requests": pending,
           "current_stage": state.get("current_stage"), "generator": state.get("generator"),
           "visual_review": state.get("visual_review", "NOT_CHECKED"),
-          "mismatch_attempts": state.get("mismatch_attempts", {}), "next_action": state.get("next_action"),
+          "mismatch_attempts": state.get("mismatch_attempts", {}), "next_action": next_action,
           "state": os.path.relpath(STATE, ROOT),
           "state_yaml": project_state.STATE_NAME,
           "stages": project_state.summary().get("stages", {})}, args.json)
@@ -850,6 +919,9 @@ def main():
         p = sub.add_parser(name)
         p.add_argument("--json", action="store_true")
         p.set_defaults(fn=globals()[name])
+        if name == "resume":
+            p.add_argument("--ack", action="store_true",
+                           help="mark the listed unanswered requests as handled (after finishing them)")
     p = sub.add_parser("glb-mass")
     p.add_argument("--json", action="store_true")
     p.add_argument("glb_args", nargs=argparse.REMAINDER)
