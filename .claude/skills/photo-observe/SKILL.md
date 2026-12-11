@@ -20,6 +20,7 @@ Use for one wall or one detail crop at a time. Never judge a whole building from
    - special floors (refuge floor, machine floor) and which floor numbers
    - things that block the view (trees, shadows, signs, other buildings)
 4. Cross-check before recording:
+   - draw the count back on the photo: `tools/sat_grid.py face <photo> --quad BL,BR,TR,TL --rows <floors> --cols <bays> -o previews/obs_<wall>_face.png` (add `--crop/--zoom`); every numbered line must sit on a slab band / mullion to the top, else recount
    - floors vs `data.xrx` floor count (Naver VR) or the `facade_paint.py floors` numbered picture
    - bay pitch vs the `facade_paint.py windows` MODULE line
    - `TASK.md` louver / railing / balcony / window_type values win over the photo; note the difference

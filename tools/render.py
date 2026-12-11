@@ -103,11 +103,41 @@ _NO_BATCH = False           # 디버그: True 면 모든 삼각형을 기존 순
 SHADE_CHUNK = 1 << 15       # 지연 셰이딩 한 번에 처리하는 픽셀 수 (메모리 상한)
 
 
+def _subdivide_for(T, UV, KIND, proj, max_px=48.0, rounds=6, max_tris=3_000_000):
+    """Split triangles that cover a long screen edge into 4 (world-space midpoints), so the screen-linear
+    UV interpolation of the rasterizer stays close to perspective-correct. Triangles behind the camera are
+    dropped (no clipping: keep the camera outside the building)."""
+    for _ in range(rounds):
+        X, Y, Z = proj(T)
+        front = (Z > 0).all(1)
+        T, UV, KIND, X, Y = T[front], UV[front], KIND[front], X[front], Y[front]
+        ex = np.stack([np.hypot(X[:, a] - X[:, b], Y[:, a] - Y[:, b]) for a, b in ((0, 1), (1, 2), (2, 0))], 1).max(1)
+        big = ex > max_px
+        if not big.any() or len(T) + 3 * int(big.sum()) > max_tris:
+            break
+        t, u = T[big], UV[big]
+        mt = [(t[:, a] + t[:, b]) / 2 for a, b in ((0, 1), (1, 2), (2, 0))]
+        mu = [(u[:, a] + u[:, b]) / 2 for a, b in ((0, 1), (1, 2), (2, 0))]
+        nt = np.concatenate([np.stack(q, 1) for q in ((t[:, 0], mt[0], mt[2]), (mt[0], t[:, 1], mt[1]),
+                                                       (mt[2], mt[1], t[:, 2]), (mt[0], mt[1], mt[2]))])
+        nu = np.concatenate([np.stack(q, 1) for q in ((u[:, 0], mu[0], mu[2]), (mu[0], u[:, 1], mu[1]),
+                                                       (mu[2], mu[1], u[:, 2]), (mu[0], mu[1], mu[2]))])
+        T = np.concatenate([T[~big], nt]); UV = np.concatenate([UV[~big], nu])
+        KIND = np.concatenate([KIND[~big], np.tile(KIND[big], 4)])
+    return T, UV, KIND
+
+
 def render(parts, tex, yaw, pitch, size, title="", zoom=None, box=None, night=False,
-           label=True, cull=False, mask=False):
+           label=True, cull=False, mask=False, proj=None, depth_out=None):
+    """proj: optional perspective camera, a function (M,3,3) world triangles -> (X, Y, Z) pixel x, pixel y
+    (down) and camera depth (> 0 in front), e.g. from tools/qa/photo_cam.py. yaw/pitch/zoom are ignored then."""
     T, UV, KIND = _collect_tris(parts, box)
     if T is None:
         return Image.new("RGB", size, "white")
+    if proj is not None:
+        T, UV, KIND = _subdivide_for(T, UV, KIND, proj)
+        if not len(T):
+            return Image.new("RGB", size, "black" if mask else "white")
     if cull:
         d = np.array([-math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)),
                       -math.cos(math.radians(yaw)) * math.cos(math.radians(pitch)),
@@ -126,12 +156,16 @@ def render(parts, tex, yaw, pitch, size, title="", zoom=None, box=None, night=Fa
     light = np.array([-0.45, -0.75, 0.55]); light /= np.linalg.norm(light)
     shade = (0.58 + 0.42 * np.clip(n @ light, 0, 1)) * (0.25 if night else 1.0)
     W, H = size
-    sc = 0.92 * min(W / max(1e-6, x.max() - x.min()), H / max(1e-6, z.max() - z.min()))
-    cx0, cz0 = (x.max() + x.min()) / 2, (z.max() + z.min()) / 2
-    if zoom:
-        f, fx, fz = zoom
-        cx0 = x.min() + (x.max() - x.min()) * fx; cz0 = z.min() + (z.max() - z.min()) * fz; sc *= f
-    X = (x - cx0) * sc + W / 2; Y = H / 2 - (z - cz0) * sc
+    if proj is not None:                                 # perspective: depth = -1/z is linear in screen space
+        X, Y, Zc = proj(T)
+        dpt = -1.0 / Zc
+    else:
+        sc = 0.92 * min(W / max(1e-6, x.max() - x.min()), H / max(1e-6, z.max() - z.min()))
+        cx0, cz0 = (x.max() + x.min()) / 2, (z.max() + z.min()) / 2
+        if zoom:
+            f, fx, fz = zoom
+            cx0 = x.min() + (x.max() - x.min()) * fx; cz0 = z.min() + (z.max() - z.min()) * fz; sc *= f
+        X = (x - cx0) * sc + W / 2; Y = H / 2 - (z - cz0) * sc
     img = (np.zeros((H, W, 3)) if mask else
            np.ones((H, W, 3)) * (SKY * (0.2 if night else 1)))
     zb = np.full((H, W), np.inf)
@@ -315,6 +349,8 @@ def render(parts, tex, yaw, pitch, size, title="", zoom=None, box=None, night=Fa
             reg[upd] = 1.0
             continue
         reg[upd] = reg[upd] * 0.62 + GLS * 0.38 * (0.3 if night else 1)
+    if depth_out is not None:                            # caller wants the z-buffer (same depth units as dpt)
+        depth_out["zb"] = zb
     im = Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8))
     if label and title:
         ImageDraw.Draw(im).text((10, 8), title, fill=(30, 30, 30) if not night else (230, 230, 230))

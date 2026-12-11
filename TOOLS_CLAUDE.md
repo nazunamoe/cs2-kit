@@ -104,8 +104,15 @@ The full `lod_check` also prints `LODPATTERN ok|WARN` (`tools/qa/lod_pattern.py`
 python tools/sat_grid.py grid photos/front.jpg -o previews/g.png --step 50
 python tools/sat_grid.py grid photos/front.jpg -o previews/z.png --crop 400,300,800,600 --zoom 3 --step 10
 python tools/sat_grid.py scale --p 102,330 --q 912,318 --meters 74
+python tools/sat_grid.py face photos/04.png -o previews/face04.png --quad 181,822,300,822,300,262,181,262 --rows 32 --cols 4 --crop 120,230,324,850 --zoom 2
+python tools/qa/photo_cam.py --asset output/<asset> --corners
+python tools/qa/photo_cam.py --asset output/<asset> --photo photos/12.png --pts work/cam_12.json --crop roof:300,40,620,260
 python tools/extract_texture.py photos/front.jpg --pts 812,402,1290,380,1302,905,806,930 --size 3.0x2.9 -o textures_src/wall --show
 ```
+
+`sat_grid face` draws numbered floor/bay lines on one wall in perspective (4 wall corners -> homography): instead of counting floors or bays, check that every line sits on a slab band / mullion up to the top; drift means the count or a corner is wrong.
+
+`tools/qa/photo_cam.py` is the same-camera comparison for photos WITHOUT a meta camera (road view, video frames, phone, aerial). `--corners` renders the mass (LOD2) with numbered visible corners and writes their generator xyz; write 6+ picks `{"name","px","id"}` (or `"xyz"`) spread over two walls and a roof line to a json (pixels from `sat_grid grid --crop --zoom`, original pixels), then run with `--photo --pts`. It solves the pinhole camera (OpenCV solvePnP, focal scanned), renders the quick-build model in perspective (no Blender) and writes `points.png` (picks vs reprojection: read first), `overlay.png` (mass edges in red), `overlay_detail.png` (+ window/paint edges), `blend.png`, `pair_<crop>.png` (photo | overlay | model at original pixels). `PHOTOCAM OK` (rms <= 0.6 % of the diagonal, no outlier pick) makes it a same-camera comparison for rule 7; `WARN` = fix the picks first. Wide-angle road-view frames are distorted at the edges: pick points near the middle. Tested on a synthetic camera (position within 0.3 m, focal exact); not yet on a real photo.
 
 `extract_texture.py` performs perspective correction and writes albedo/normal/gloss plus source metadata. Avoid logos, text, people, and vehicles. `--paint` suits painted walls; use measured repeating units for joints. `--target-ppm 256` may synthesize fine grain beyond source resolution and must be reported.
 

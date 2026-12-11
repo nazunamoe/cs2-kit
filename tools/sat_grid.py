@@ -11,6 +11,12 @@ sat_grid.py — 사진·위성(옥상) 사진에 좌표 격자를 그려 픽셀 
    python tools/sat_grid.py scale --p 102,330 --q 912,318 --meters 74
      → px/m 와 m/px 출력
 
+4) 벽면 층·칸 격자 (세기 → 확인; 원근 그대로)
+   python tools/sat_grid.py face photos/04.png -o previews/face04.png --quad 110,900,300,905,296,40,112,38 --rows 43 --cols 8
+     quad = 벽 네 모서리 px (아래 왼, 아래 오른, 위 오른, 위 왼), rows = 그 사이 층 수, cols = 칸 수.
+     번호 붙은 선이 위까지 슬래브 띠·창 기둥에 계속 맞으면 수가 맞음. 위로 갈수록 밀리면 수(또는 모서리)가 틀림.
+     --first 3 (아래 모서리가 3층 바닥일 때), --crop/--zoom 으로 원본 해상도 확대
+
 3) 건물 로컬 좌표 (네 모서리 → 미터)
    python tools/sat_grid.py frame --corners 120,90,880,96,872,770,114,764 --size 74x89 --pts 300,200;450,610
      corners = 건물 외곽 (정면 왼쪽, 정면 오른쪽, 후면 오른쪽, 후면 왼쪽) 순서 픽셀, size = 실제 가로 x 깊이 m
@@ -113,6 +119,42 @@ def cmd_frame(a):
         print(f"[frame] {a.show}  (2 m grid, bold 10 m, building center = 0,0)")
 
 
+def cmd_face(a):
+    """Numbered floor/bay lines on one wall in the photo, in perspective (homography of the wall's 4 corners).
+    Counting becomes checking: if the lines fall on the slab bands and mullions, the count is right; if they drift,
+    the count (or a corner pick) is wrong. Fractional --rows/--cols edges are not drawn twice."""
+    im = Image.open(a.image).convert("RGB")
+    v = [float(t) for t in a.quad.replace(";", ",").split(",")]
+    C = [(v[i], v[i + 1]) for i in range(0, 8, 2)]          # bottom-left, bottom-right, top-right, top-left
+    rows, cols = a.rows, a.cols
+    U = [(0, 0), (cols, 0), (cols, rows), (0, rows)]          # u = bay index, w = floor index from the bottom
+    Hi = np.linalg.inv(homography(C, U))
+
+    def px(u, w):
+        r = Hi @ [u, w, 1]
+        return r[0] / r[2], r[1] / r[2]
+    d = ImageDraw.Draw(im)
+    for w in range(rows + 1):
+        major = w % 5 == 0
+        d.line([px(0, w), px(cols, w)], fill=(255, 40, 40) if major else (255, 150, 60), width=2 if major else 1)
+        if w < rows:
+            x, y = px(0, w + 0.5)
+            d.text((x - 8 - 7 * len(str(w + a.first)), y - 6), str(w + a.first), fill=(255, 255, 0))
+    for u in range(cols + 1):
+        d.line([px(u, 0), px(u, rows)], fill=(40, 200, 255), width=1)
+        if u < cols:
+            x, y = px(u + 0.5, rows)
+            d.text((x - 3, y - 14), str(u + 1), fill=(0, 255, 255))
+    if a.crop:
+        x0, y0, x1, y1 = (int(t) for t in a.crop.split(","))
+        im = im.crop((x0, y0, x1, y1))
+    if a.zoom != 1:
+        im = im.resize((int(im.size[0] * a.zoom), int(im.size[1] * a.zoom)), Image.LANCZOS)
+    im.save(a.out)
+    print(f"[face] {a.out}  {rows} floors (labels {a.first}..{a.first + rows - 1}, from the bottom corner pair) x {cols} bays;"
+          " lines must sit on slab bands / mullions all the way up, else the count or a corner is wrong")
+
+
 def main():
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -122,8 +164,14 @@ def main():
     s.add_argument("--meters", type=float, required=True)
     f = sp.add_parser("frame"); f.add_argument("--corners", required=True); f.add_argument("--size", required=True)
     f.add_argument("--pts"); f.add_argument("--image"); f.add_argument("--show")
+    fc = sp.add_parser("face"); fc.add_argument("image"); fc.add_argument("-o", "--out", required=True)
+    fc.add_argument("--quad", required=True, help="wall corners in photo px: bottom-left, bottom-right, top-right, top-left")
+    fc.add_argument("--rows", type=int, required=True, help="floors between the bottom and top corner pairs")
+    fc.add_argument("--cols", type=int, default=1, help="bays (window columns) between left and right corners")
+    fc.add_argument("--first", type=int, default=1, help="floor number of the first row (default 1)")
+    fc.add_argument("--crop"); fc.add_argument("--zoom", type=float, default=1.0)
     a = ap.parse_args()
-    {"grid": cmd_grid, "scale": cmd_scale, "frame": cmd_frame}[a.cmd](a)
+    {"grid": cmd_grid, "scale": cmd_scale, "frame": cmd_frame, "face": cmd_face}[a.cmd](a)
 
 
 if __name__ == "__main__":
