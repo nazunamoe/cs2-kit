@@ -150,3 +150,16 @@ python tools/cs2_render_qa.py projects/seoul_brick_cafe --eight-dir --engine CYC
 ```powershell
 python tools/cs2_validate.py projects/seoul_brick_cafe
 ```
+
+---
+
+## 8. Paradox Mods 설명서(.md) & 256×256 인게임 썸네일 생성
+
+```powershell
+# Paradox Mods 긴 설명 마크다운 생성 (단일 에셋 또는 단지형 멀티 에셋 자동 스캔)
+python tools/cs2_paradox_desc.py projects/theh_honorhills --title "THE H Honor Hills" --lang both
+
+# 256x256 RGBA 인게임 썸네일 아이콘 생성 (단일 또는 --batch 일괄 생성, transparent/card 배경 선택)
+python tools/cs2_thumbnail.py projects/seoul_brick_cafe --bg transparent
+python tools/cs2_thumbnail.py projects/theh_honorhills --batch --bg transparent
+```
