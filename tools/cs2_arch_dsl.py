@@ -478,7 +478,10 @@ def build_blend(spec_path: Path, blend_out: Path) -> None:
             else:
                 add_box(bm_m, uv_m, da0, da1, ha0, ha1, za0, za1, uvr, skip=sk)
 
-        paint_l = paint_r = False
+        paint_l = paint_r = paint_sill = False
+        if kind.endswith("_ps"):  # opt-in: paint panel under the window (sill to band)
+            paint_sill = True
+            kind = kind[:-3]
         if kind.endswith("_pb"):
             paint_l = paint_r = True
             kind = kind[:-3]
@@ -593,6 +596,9 @@ def build_blend(spec_path: Path, blend_out: Path) -> None:
                 add_tri(bm_m, uv_m,  pt(wa1, pos, wz1), pt(a1, pos, z1),  pt(a1, pos, pz1),  pier_uv)
             else:
                 add_quad(bm_m, uv_m, pt(a1, pos, z0),  pt(wa1, pos, wz0), pt(wa1, pos, wz1), pt(a1, pos, z1),   pier_uv)
+
+        if paint_sill and wz0 > pz0 + 0.05:
+            oq(wa0, wa1, pos + sign * 0.006, pz0, wz0, paint_uv)
 
         in_p = pos - sign * rec
         jamb_uv = (UV_MAP["podium"] if is_podium else UV_MAP["dark_core"]) if (kind in ("loggia", "refuge_dark") or is_dark_wall) else pier_uv

@@ -263,11 +263,12 @@ def run_blender_qa(args: argparse.Namespace) -> int:
         mat = bpy.data.materials.new(name="CS2_Gls_Preview")
         ensure_nodes(mat)
         bsdf = mat.node_tree.nodes.get("Principled BSDF")
-        bsdf.inputs["Base Color"].default_value = (0.72, 0.85, 0.90, 1.0)
+        bsdf.inputs["Base Color"].default_value = (0.48, 0.66, 0.76, 1.0)
         bsdf.inputs["Roughness"].default_value = 0.04
-        if "Transmission Weight" in bsdf.inputs:
-            bsdf.inputs["Transmission Weight"].default_value = 0.85
-        bsdf.inputs["IOR"].default_value = 1.52
+        bsdf.inputs["Alpha"].default_value = 0.38
+        if "Coat Weight" in bsdf.inputs:
+            bsdf.inputs["Coat Weight"].default_value = 1.0
+        bsdf.inputs["IOR"].default_value = 1.05
         return mat
 
     def build_grass_material() -> bpy.types.Material:

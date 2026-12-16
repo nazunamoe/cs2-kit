@@ -163,3 +163,14 @@ python tools/cs2_paradox_desc.py projects/theh_honorhills --title "THE H Honor H
 python tools/cs2_thumbnail.py projects/seoul_brick_cafe --bg transparent
 python tools/cs2_thumbnail.py projects/theh_honorhills --batch --bg transparent
 ```
+
+---
+
+## 9. 표준 배포 구조 (`cs2_publish.py`)
+
+```powershell
+python tools/cs2_publish.py projects/<단지>/<동>     # -> projects/<단지>/output/<동>/
+python tools/cs2_publish.py projects/<단일건물>       # -> projects/<단일건물>/output/<에셋명>/
+```
+- 매번 대상 폴더를 지우고 다시 만든다: `<에셋명>/`(인게임 파일+썸네일), `<에셋명>.zip`, `previews/`, `thumbnails/`, `README.md`, `PARADOX_MODS_DESC.md`.
+- 설명서는 `cs2_paradox_desc.py P --out P/export/PARADOX_MODS_DESC.md`, README는 `P/README.md`에 둔다.
